@@ -1,0 +1,9 @@
+node_modules
+.git
+.env*
+data
+dist
+build
+test-results
+playwright-report
+.impeccable

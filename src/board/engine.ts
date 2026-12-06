@@ -1,0 +1,570 @@
+import type { BoardElement, Cursor, Point, Tool } from "../../shared/schema";
+import {
+  allBounds,
+  boundsOf,
+  drawElement,
+  hitTest,
+  type Camera,
+} from "./render";
+import { uid } from "../storage";
+
+export interface Settings {
+  tool: Tool;
+  color: string;
+  size: number;
+  fill: boolean;
+  finger: boolean;
+  viewer: boolean;
+  grid: boolean;
+}
+interface Callbacks {
+  commit: (element: BoardElement | null, id: string) => void;
+  preview: (element: BoardElement | null) => void;
+  cursor: (x: number, y: number) => void;
+  camera: (camera: Camera) => void;
+  select: (id: string | null) => void;
+  text: (x: number, y: number, element?: BoardElement) => void;
+}
+type Gesture =
+  | { kind: "draw"; id: number; start: Point }
+  | { kind: "pan"; id: number; x: number; y: number }
+  | {
+      kind: "move" | "resize";
+      id: number;
+      start: Point;
+      original: BoardElement;
+    }
+  | { kind: "erase"; id: number };
+
+export class BoardEngine {
+  elements: BoardElement[] = [];
+  previews = new Map<string, BoardElement>();
+  cursors = new Map<string, Cursor>();
+  settings: Settings = {
+    tool: "pen",
+    color: "#202633",
+    size: 3,
+    fill: false,
+    finger: false,
+    viewer: false,
+    grid: true,
+  };
+  camera: Camera = { x: 0, y: 0, zoom: 1 };
+  selected: string | null = null;
+  draft: BoardElement | null = null;
+  private gesture: Gesture | null = null;
+  private touches = new Map<number, { x: number; y: number }>();
+  private pinch: { x: number; y: number; distance: number } | null = null;
+  private frame = 0;
+  private width = 0;
+  private height = 0;
+  private space = false;
+  private lastPreview = 0;
+  private lastCursor = 0;
+  private penDown = false;
+  private resizeObserver: ResizeObserver;
+  private abort = new AbortController();
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private callbacks: Callbacks,
+  ) {
+    const signal = this.abort.signal;
+    canvas.addEventListener("pointerdown", this.down, { signal });
+    canvas.addEventListener("pointermove", this.move, { signal });
+    canvas.addEventListener("pointerup", this.up, { signal });
+    canvas.addEventListener("pointercancel", this.cancel, { signal });
+    canvas.addEventListener("lostpointercapture", this.lostCapture, { signal });
+    canvas.addEventListener("wheel", this.wheel, { passive: false, signal });
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault(), {
+      signal,
+    });
+    canvas.addEventListener("dblclick", this.doubleClick, { signal });
+    document.addEventListener("keydown", this.keyDown, { signal });
+    document.addEventListener("keyup", this.keyUp, { signal });
+    window.addEventListener("blur", this.blur, { signal });
+    this.resizeObserver = new ResizeObserver(() => {
+      const r = canvas.getBoundingClientRect();
+      this.width = r.width;
+      this.height = r.height;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(this.width * dpr);
+      canvas.height = Math.round(this.height * dpr);
+      this.invalidate();
+    });
+    this.resizeObserver.observe(canvas);
+  }
+  destroy() {
+    this.abort.abort();
+    this.resizeObserver.disconnect();
+    cancelAnimationFrame(this.frame);
+  }
+  world(clientX: number, clientY: number): Point {
+    const r = this.canvas.getBoundingClientRect();
+    return [
+      (clientX - r.left - this.camera.x) / this.camera.zoom,
+      (clientY - r.top - this.camera.y) / this.camera.zoom,
+      0.5,
+    ];
+  }
+  screen(x: number, y: number) {
+    return {
+      x: x * this.camera.zoom + this.camera.x,
+      y: y * this.camera.zoom + this.camera.y,
+    };
+  }
+  invalidate() {
+    if (!this.frame) this.frame = requestAnimationFrame(this.render);
+  }
+  select(id: string | null) {
+    this.selected = id;
+    this.callbacks.select(id);
+    this.invalidate();
+  }
+  fit() {
+    const b = allBounds(this.elements);
+    if (!b) {
+      this.setCamera({ x: 0, y: 0, zoom: 1 });
+      return;
+    }
+    const padding = Math.min(this.width * 0.15, 100);
+    const zoom = Math.max(
+      0.1,
+      Math.min(
+        2,
+        (this.width - padding * 2) / Math.max(b.width, 1),
+        (this.height - 150) / Math.max(b.height, 1),
+      ),
+    );
+    this.setCamera({
+      x: this.width / 2 - (b.x + b.width / 2) * zoom,
+      y: this.height / 2 - (b.y + b.height / 2) * zoom,
+      zoom,
+    });
+  }
+  zoom(factor: number) {
+    this.zoomAt(factor, this.width / 2, this.height / 2);
+  }
+  private setCamera(camera: Camera) {
+    this.camera = camera;
+    this.callbacks.camera(camera);
+    this.invalidate();
+  }
+  private zoomAt(factor: number, x: number, y: number) {
+    const z = Math.max(0.1, Math.min(8, this.camera.zoom * factor));
+    const f = z / this.camera.zoom;
+    this.setCamera({
+      zoom: z,
+      x: x - (x - this.camera.x) * f,
+      y: y - (y - this.camera.y) * f,
+    });
+  }
+  private at(e: PointerEvent): Point {
+    const p = this.world(e.clientX, e.clientY);
+    p[2] = e.pointerType === "pen" && e.pressure > 0 ? e.pressure : 0.5;
+    return p;
+  }
+  private hit(p: Point) {
+    return [...this.elements]
+      .reverse()
+      .find((el) => hitTest(el, p[0], p[1], 7 / this.camera.zoom));
+  }
+  private cancelDraft() {
+    this.draft = null;
+    this.gesture = null;
+    this.callbacks.preview(null);
+    this.invalidate();
+  }
+  private down = (e: PointerEvent) => {
+    if (
+      e.button !== 0 &&
+      e.button !== 1 &&
+      !(e.pointerType === "pen" && e.button === 5)
+    )
+      return;
+    e.preventDefault();
+    this.canvas.focus({ preventScroll: true });
+    if (e.pointerType === "touch" && this.penDown) return;
+    this.canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === "touch") {
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.touches.size >= 2) {
+        this.cancelDraft();
+        this.pinch = this.pinchData();
+        return;
+      }
+    }
+    if (e.pointerType === "pen") {
+      // The Pencil takes priority even if a palm/finger touched the screen first.
+      if (!this.penDown && this.gesture) this.cancelDraft();
+      this.penDown = true;
+      this.touches.clear();
+      this.pinch = null;
+    }
+    if (this.gesture) return;
+    const p = this.at(e);
+    const s = this.settings;
+    if (
+      s.viewer ||
+      s.tool === "hand" ||
+      this.space ||
+      e.button === 1 ||
+      (e.pointerType === "touch" && !s.finger)
+    ) {
+      this.gesture = {
+        kind: "pan",
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+      };
+      return;
+    }
+    if (s.tool === "eraser" || (e.pointerType === "pen" && e.button === 5)) {
+      this.gesture = { kind: "erase", id: e.pointerId };
+      this.erase(p);
+      return;
+    }
+    if (s.tool === "select") {
+      const selected = this.elements.find((el) => el.id === this.selected);
+      if (selected && selected.type !== "text") {
+        const b = boundsOf(selected);
+        if (
+          Math.hypot(p[0] - b.x - b.width, p[1] - b.y - b.height) <
+          14 / this.camera.zoom
+        ) {
+          this.gesture = {
+            kind: "resize",
+            id: e.pointerId,
+            start: p,
+            original: structuredClone(selected),
+          };
+          return;
+        }
+      }
+      const hit = this.hit(p);
+      this.select(hit?.id || null);
+      if (hit)
+        this.gesture = {
+          kind: "move",
+          id: e.pointerId,
+          start: p,
+          original: structuredClone(hit),
+        };
+      return;
+    }
+    if (s.tool === "text") {
+      this.callbacks.text(p[0], p[1]);
+      return;
+    }
+    this.select(null);
+    this.draft = {
+      id: uid(),
+      type: s.tool,
+      x: p[0],
+      y: p[1],
+      width: 0,
+      height: 0,
+      color: s.color,
+      size: s.size,
+      fill: s.fill,
+      points: s.tool === "pen" ? [[0, 0, p[2]]] : [],
+      text: "",
+    };
+    this.gesture = { kind: "draw", id: e.pointerId, start: p };
+    this.invalidate();
+  };
+  private pinchData() {
+    const [a, b] = [...this.touches.values()];
+    return a && b
+      ? {
+          x: (a.x + b.x) / 2,
+          y: (a.y + b.y) / 2,
+          distance: Math.hypot(a.x - b.x, a.y - b.y),
+        }
+      : null;
+  }
+  private move = (e: PointerEvent) => {
+    if (e.pointerType === "touch" && this.penDown) return;
+    if (this.touches.has(e.pointerId)) {
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.touches.size >= 2) {
+        const next = this.pinchData();
+        if (next && this.pinch) {
+          const r = this.canvas.getBoundingClientRect();
+          this.zoomAt(
+            next.distance / Math.max(this.pinch.distance, 1),
+            this.pinch.x - r.left,
+            this.pinch.y - r.top,
+          );
+          this.setCamera({
+            ...this.camera,
+            x: this.camera.x + next.x - this.pinch.x,
+            y: this.camera.y + next.y - this.pinch.y,
+          });
+        }
+        this.pinch = next;
+        return;
+      }
+    }
+    const p = this.at(e);
+    if (Date.now() - this.lastCursor > 55) {
+      this.callbacks.cursor(p[0], p[1]);
+      this.lastCursor = Date.now();
+    }
+    const g = this.gesture;
+    if (!g || g.id !== e.pointerId) return;
+    if (g.kind === "pan") {
+      this.setCamera({
+        ...this.camera,
+        x: this.camera.x + e.clientX - g.x,
+        y: this.camera.y + e.clientY - g.y,
+      });
+      g.x = e.clientX;
+      g.y = e.clientY;
+      return;
+    }
+    if (g.kind === "erase") {
+      this.erase(p);
+      return;
+    }
+    if (g.kind === "move")
+      this.draft = {
+        ...g.original,
+        x: g.original.x + p[0] - g.start[0],
+        y: g.original.y + p[1] - g.start[1],
+      };
+    if (g.kind === "resize") {
+      const original = g.original;
+      const sx = Math.max(
+        0.05,
+        1 + (p[0] - g.start[0]) / Math.max(boundsOf(original).width, 1),
+      );
+      const sy = Math.max(
+        0.05,
+        1 + (p[1] - g.start[1]) / Math.max(boundsOf(original).height, 1),
+      );
+      this.draft = {
+        ...original,
+        width: original.width * sx,
+        height: original.height * sy,
+        points: original.points.map(([x, y, pressure]) => [
+          x * sx,
+          y * sy,
+          pressure,
+        ]),
+      };
+    }
+    if (g.kind === "draw" && this.draft) {
+      if (this.draft.type === "pen") {
+        const events =
+          typeof e.getCoalescedEvents === "function"
+            ? e.getCoalescedEvents()
+            : [e];
+        for (const event of events.length ? events : [e]) {
+          const point = this.at(event);
+          const rel: Point = [
+            point[0] - this.draft.x,
+            point[1] - this.draft.y,
+            point[2],
+          ];
+          const last = this.draft.points.at(-1)!;
+          if (
+            Math.hypot(rel[0] - last[0], rel[1] - last[1]) >
+              0.4 / this.camera.zoom &&
+            this.draft.points.length < 12000
+          )
+            this.draft.points.push(rel);
+        }
+        // New identity invalidates the cached pressure outline.
+        this.draft = { ...this.draft };
+      } else {
+        let w = p[0] - g.start[0];
+        let h = p[1] - g.start[1];
+        if (e.shiftKey && !["arrow", "line"].includes(this.draft.type)) {
+          const len = Math.max(Math.abs(w), Math.abs(h));
+          w = Math.sign(w) * len;
+          h = Math.sign(h) * len;
+        }
+        this.draft = { ...this.draft, width: w, height: h };
+      }
+    }
+    this.invalidate();
+    if (this.draft && Date.now() - this.lastPreview > 65) {
+      this.callbacks.preview(this.draft);
+      this.lastPreview = Date.now();
+    }
+  };
+  private up = (e: PointerEvent) => {
+    if (e.pointerType === "pen") this.penDown = false;
+    this.touches.delete(e.pointerId);
+    if (this.pinch) {
+      this.pinch = null;
+      const [id, p] = [...this.touches.entries()][0] || [];
+      this.gesture = p ? { kind: "pan", id, x: p.x, y: p.y } : null;
+      return;
+    }
+    if (this.gesture?.id !== e.pointerId) return;
+    if (this.draft) {
+      if (
+        this.draft.type === "pen" ||
+        Math.abs(this.draft.width) > 2 ||
+        Math.abs(this.draft.height) > 2
+      )
+        this.callbacks.commit(this.draft, this.draft.id);
+      this.draft = null;
+    }
+    this.gesture = null;
+    this.callbacks.preview(null);
+    this.invalidate();
+  };
+  private cancel = (e: PointerEvent) => {
+    this.touches.delete(e.pointerId);
+    this.pinch = null;
+    if (e.pointerType === "pen") this.penDown = false;
+    if (this.gesture?.id === e.pointerId) this.cancelDraft();
+  };
+  private lostCapture = (e: PointerEvent) => {
+    if (this.gesture?.id === e.pointerId) this.cancel(e);
+  };
+  private erase(p: Point) {
+    const hit = this.hit(p);
+    if (hit) {
+      this.callbacks.commit(null, hit.id);
+      this.select(null);
+    }
+  }
+  private wheel = (e: WheelEvent) => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      const r = this.canvas.getBoundingClientRect();
+      this.zoomAt(
+        Math.exp(-e.deltaY * 0.008),
+        e.clientX - r.left,
+        e.clientY - r.top,
+      );
+    } else
+      this.setCamera({
+        ...this.camera,
+        x: this.camera.x - e.deltaX,
+        y: this.camera.y - e.deltaY,
+      });
+  };
+  private keyDown = (e: KeyboardEvent) => {
+    if (e.code === "Space" && !isEditing(e.target)) {
+      this.space = true;
+      e.preventDefault();
+      this.canvas.style.cursor = "grab";
+    }
+  };
+  private keyUp = (e: KeyboardEvent) => {
+    if (e.code === "Space") {
+      this.space = false;
+      this.canvas.style.cursor = "";
+    }
+  };
+  private blur = () => {
+    this.space = false;
+    this.penDown = false;
+    this.touches.clear();
+    this.pinch = null;
+    this.canvas.style.cursor = "";
+    this.cancelDraft();
+  };
+  private doubleClick = (e: MouseEvent) => {
+    if (this.settings.viewer || this.settings.tool !== "select") return;
+    const p = this.world(e.clientX, e.clientY);
+    const hit = this.hit(p);
+    if (hit?.type === "text") this.callbacks.text(hit.x, hit.y, hit);
+  };
+  private render = () => {
+    this.frame = 0;
+    const ctx = this.canvas.getContext("2d");
+    if (!ctx) return;
+    const dpr = this.canvas.width / this.width || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, this.width, this.height);
+    if (this.settings.grid) {
+      const step = 24 * this.camera.zoom * (this.camera.zoom < 0.4 ? 4 : 1);
+      ctx.fillStyle = "#d9dde5";
+      for (let x = this.camera.x % step; x < this.width; x += step)
+        for (let y = this.camera.y % step; y < this.height; y += step) {
+          ctx.beginPath();
+          ctx.arc(x, y, 0.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+    }
+    ctx.translate(this.camera.x, this.camera.y);
+    ctx.scale(this.camera.zoom, this.camera.zoom);
+    const previewIds = new Set([...this.previews.values()].map((e) => e.id));
+    for (const element of this.elements) {
+      if (element.id === this.draft?.id || previewIds.has(element.id)) continue;
+      const b = boundsOf(element);
+      const p = this.screen(b.x, b.y);
+      if (
+        p.x > this.width + 100 ||
+        p.y > this.height + 100 ||
+        p.x + b.width * this.camera.zoom < -100 ||
+        p.y + b.height * this.camera.zoom < -100
+      )
+        continue;
+      drawElement(ctx, element);
+    }
+    for (const element of this.previews.values()) drawElement(ctx, element);
+    if (this.draft) drawElement(ctx, this.draft);
+    const selected =
+      this.draft?.id === this.selected
+        ? this.draft
+        : this.elements.find((e) => e.id === this.selected);
+    if (selected && !this.settings.viewer) {
+      const b = boundsOf(selected);
+      const pad = 6 / this.camera.zoom;
+      ctx.strokeStyle = "#3457de";
+      ctx.lineWidth = 1.4 / this.camera.zoom;
+      ctx.strokeRect(
+        b.x - pad,
+        b.y - pad,
+        b.width + pad * 2,
+        b.height + pad * 2,
+      );
+      if (selected.type !== "text") {
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(
+          b.x + b.width - pad,
+          b.y + b.height - pad,
+          pad * 2,
+          pad * 2,
+        );
+        ctx.strokeRect(
+          b.x + b.width - pad,
+          b.y + b.height - pad,
+          pad * 2,
+          pad * 2,
+        );
+      }
+    }
+    for (const cursor of this.cursors.values()) {
+      ctx.save();
+      ctx.translate(cursor.x, cursor.y);
+      ctx.scale(1 / this.camera.zoom, 1 / this.camera.zoom);
+      ctx.fillStyle = cursor.color;
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(4, 16);
+      ctx.lineTo(8, 10);
+      ctx.lineTo(15, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  };
+}
+
+export function isEditing(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
+      target.isContentEditable)
+  );
+}

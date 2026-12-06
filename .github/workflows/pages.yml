@@ -1,0 +1,58 @@
+name: Publish Shareboard to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check backend configuration
+        shell: bash
+        run: |
+          if [[ -z "$VITE_SERVER_URL" ]]; then
+            echo "::warning::Frontend checks will run. Deployment is skipped until repository variable VITE_SERVER_URL contains your HTTPS backend URL."
+            echo "### Deployment pending" >> "$GITHUB_STEP_SUMMARY"
+            echo "Set VITE_SERVER_URL under Settings > Secrets and variables > Actions > Variables, then rerun this workflow." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ ! "$VITE_SERVER_URL" =~ ^https:// ]]; then
+            echo "::error::Set repository variable VITE_SERVER_URL to your HTTPS Node backend URL (Settings > Secrets and variables > Actions > Variables)."
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build:web
+      - uses: actions/configure-pages@v5
+        if: ${{ vars.VITE_SERVER_URL != '' }}
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+  deploy:
+    needs: build
+    if: ${{ vars.VITE_SERVER_URL != '' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+build/
+data/
+.env
+.env.local
+.env.*.local
+test-results/
+playwright-report/
+artifacts/
+.impeccable/
+*.log
