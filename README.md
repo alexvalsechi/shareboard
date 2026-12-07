@@ -1,91 +1,101 @@
 # Shareboard
 
-Quadro infinito colaborativo para desenhar no Safari do iPad com Apple Pencil e acompanhar em outro navegador, inclusive no MacBook corporativo. Sem contas, login, extensões ou instalação. Abra o link de apresentação no Mac e compartilhe essa janela no Teams.
+Quadro infinito colaborativo para desenhar no Safari do iPad com Apple Pencil e acompanhar em outro navegador, inclusive no MacBook corporativo. Sem contas, login, extensões ou instalação para os participantes. Abra o link de apresentação no Mac e compartilhe essa janela no Teams.
 
-## O que está implementado
+**Frontend:** GitHub Pages. **Backend:** Supabase Postgres + Realtime. Essa configuração dispensa um servidor Node.js hospedado separadamente. O backend original Node/SQLite continua disponível para uso local.
 
-- Salas com cinco letras minúsculas aleatórias, geradas no servidor com aleatoriedade criptográfica e proteção contra colisões.
-- Desenho livre com pressão da caneta, retângulo, elipse, losango, linha, seta e texto.
-- Canvas infinito, pan, zoom de 10% a 800%, gesto de pinça e enquadramento de todo o desenho.
+## Funcionalidades
+
+- Salas com cinco letras minúsculas aleatórias, geradas no banco com aleatoriedade criptográfica e proteção contra colisões.
+- Desenho livre com pressão, retângulo, elipse, losango, linha, seta e texto.
+- Canvas infinito, pan, zoom de 10% a 800%, pinça e enquadramento de todo o desenho.
 - Seleção, movimento, redimensionamento de formas, borracha, cores, espessura, preenchimento, desfazer/refazer e exportação PNG.
 - Sincronização entre dispositivos, prévia do traço em andamento, cursores e presença.
-- SQLite com WAL para manter os quadros entre reinicializações. Alterações offline entram em uma fila local e são reenviadas ao reconectar; operações repetidas não são reaplicadas.
-- Modo de apresentação com ferramentas ocultas e enquadramento automático, adequado ao compartilhamento de janela no Teams.
+- Persistência no Postgres. Alterações offline são guardadas em uma fila local e reenviadas ao reconectar; operações repetidas não são reaplicadas.
+- Apresentação com ferramentas ocultas e enquadramento automático, adequada ao compartilhamento de janela no Teams.
 - Interface responsiva em português e fontes servidas pelo próprio site.
 
-## Rodar localmente
+## Desenvolvimento com Supabase
 
-Requer **Node.js 24 ou superior**.
+Requer Node.js 24 ou superior para as ferramentas de desenvolvimento.
 
-```sh
+```powershell
 npm ci
-npm run dev
+Copy-Item .env.example .env.local
 ```
 
-Abra `http://localhost:5173`. O Vite encaminha `/api` e `/socket.io` para o backend na porta 3001. O banco é criado em `data/shareboard.sqlite`, fora do Git. Para acessar pelo iPad na rede local, abra o endereço de rede informado pelo Vite, na porta 5173. Use HTTPS em produção.
+Preencha em `.env.local`:
 
-Copie `.env.example` para `.env` para configurar as variáveis locais. O backend carrega `.env` sem substituir variáveis já definidas pelo ambiente. O Vite também aceita `.env.local` para as variáveis do frontend.
+```dotenv
+VITE_SUPABASE_URL=https://SEU-PROJETO.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+```
+
+Use somente a chave **publishable**, destinada ao navegador. Uma chave `service_role` ou secret não deve ser colocada no frontend. Não é necessário habilitar login nem criar usuários anônimos no Supabase Auth.
 
 ```sh
-npm run build
-npm start
+npm run dev:web
 ```
 
-O modo de produção serve frontend e backend juntos em `http://localhost:3001`. Em desenvolvimento o browser usa a porta 5173.
+Abra `http://localhost:5173`. Para acessar pelo iPad na mesma rede, use o endereço de rede informado pelo Vite. Use HTTPS no site publicado.
 
-## Publicar o frontend no GitHub Pages
+As migrações em `supabase/migrations/` criam o schema privado `shareboard` e quatro RPCs públicos com nomes `shareboard_*`. Elas já foram aplicadas ao projeto conectado durante esta entrega. Em outro projeto, aplique esses arquivos, em ordem, pelo SQL Editor ou pelo MCP antes de usar o frontend. O projeto conectado também contém migrações de outro aplicativo; o histórico desse aplicativo não integra este repositório.
 
-Repositório: [alexvalsechi/shareboard](https://github.com/alexvalsechi/shareboard).
+## GitHub Pages
 
-O GitHub Pages hospeda somente arquivos estáticos. A interface pode ficar no Pages, mas a sincronização e o SQLite precisam de **um servidor Node.js separado, acessível por HTTPS e com disco persistente**. Não é necessário autenticar os visitantes em nenhum deles.
+Repositório: [alexvalsechi/shareboard](https://github.com/alexvalsechi/shareboard). Endereço do site: **https://alexvalsechi.github.io/shareboard/**.
 
-1. Publique o backend conforme a seção abaixo e obtenha sua URL HTTPS.
-2. No repositório, abra **Settings → Secrets and variables → Actions → Variables** e crie a variável `VITE_SERVER_URL` com a URL do backend, sem barra final. Exemplo ilustrativo: `https://seu-backend.exemplo.com`.
-3. No servidor, configure `ALLOWED_ORIGINS=https://alexvalsechi.github.io`. Esse valor é a origem, sem `/shareboard`.
-4. Em **Settings → Pages → Build and deployment → Source**, selecione **GitHub Actions**.
-5. Envie o código para `main` ou execute o workflow **Publish Shareboard to GitHub Pages** manualmente.
+No repositório, em **Settings → Secrets and variables → Actions → Variables**, configure:
 
-O workflow verifica os tipos, executa os testes do servidor e prepara `dist/`. Se faltar `VITE_SERVER_URL`, os checks continuam e o deploy fica pendente, com instruções no resumo do workflow. Uma URL sem HTTPS é rejeitada. Configure a URL e execute o workflow novamente para publicar.
+| Variável                        | Valor                                       |
+| ------------------------------- | ------------------------------------------- |
+| `VITE_SUPABASE_URL`             | URL HTTPS do projeto Supabase.              |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Chave pública publishable do mesmo projeto. |
 
-Endereço esperado depois da publicação: `https://alexvalsechi.github.io/shareboard/`.
+Em **Settings → Pages**, selecione **GitHub Actions** como fonte. O workflow verifica os tipos, executa os testes de integração e publica `dist/` a cada push em `main`. As variáveis e o Pages foram configurados durante esta entrega.
 
-Os links usam hash, então funcionam também ao recarregar a página no GitHub Pages:
+Os links usam hash para funcionar também ao recarregar a página no Pages:
 
 ```text
 https://alexvalsechi.github.io/shareboard/#abcde
 https://alexvalsechi.github.io/shareboard/#abcde?view
 ```
 
-`abcde` é um exemplo; a aplicação gera o código. O limite de cinco letras vale para o código da sala. Para encurtar também o domínio e remover o nome do repositório, configure um domínio próprio no Pages.
+`abcde` é ilustrativo; a aplicação gera o código. O limite de cinco letras vale para o código da sala. Um domínio próprio pode reduzir também o restante do endereço.
 
-## Hospedar o backend
+## Sincronização e plano Free
 
-É possível usar um servidor Node.js 24 ou Docker. O banco precisa de volume persistente: um filesystem temporário perde os quadros quando o serviço é recriado. Rode **uma instância** deste backend; várias réplicas exigiriam banco e adaptador de sincronização compartilhados.
+Traços concluídos são enviados para funções do Postgres, com validação no banco, transações e identificação única das operações. Um contador por quadro ordena as alterações. As leituras seguintes trazem apenas os objetos alterados e as exclusões desde a última versão conhecida; reconexões carregam um snapshot completo.
 
-Configuração de ambiente:
+O Realtime transmite avisos pequenos de alteração e prévias temporárias. Traços grandes continuam completos no banco; a prévia limita amostras e frequência para reduzir o uso de mensagens. Se WebSockets estiverem bloqueados, o cliente consulta alterações por HTTP a cada três segundos. Com Realtime conectado, uma consulta periódica de quinze segundos recupera possíveis avisos perdidos.
 
-| Variável          | Uso                                                                                                                                           |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`            | Porta HTTP; padrão `3001`.                                                                                                                    |
-| `HOST`            | Interface de rede; padrão `0.0.0.0`.                                                                                                          |
-| `DATA_DIR`        | Diretório persistente do SQLite; padrão `./data`.                                                                                             |
-| `ALLOWED_ORIGINS` | Origens dos frontends, separadas por vírgula. Em produção com Pages: `https://alexvalsechi.github.io`.                                        |
-| `TRUST_PROXY`     | Número de proxies confiáveis à frente do Node, quando necessário para o limitador de criação de salas. Configure conforme sua infraestrutura. |
-| `VITE_SERVER_URL` | Usada **no build do frontend**, não no runtime do Node. Deixe vazia se Node também servir o frontend na mesma origem.                         |
+Na consulta de 6 de dezembro de 2026, o [Supabase Free](https://supabase.com/pricing) inclui banco de 500 MB, 200 conexões Realtime simultâneas e 2 milhões de mensagens mensais. Projetos Free podem pausar após uma semana sem atividade; a retomada é feita no painel do Supabase. As cotas valem para o projeto/organização e podem ser compartilhadas com outros aplicativos.
 
-Com Docker Compose, configure `ALLOWED_ORIGINS` no ambiente ou no arquivo `.env` e execute:
+O Shareboard limita cada quadro a 5.000 objetos ativos e 20 MiB de dados de desenho. Há também limites de 10.000 posições de objetos por quadro, 10.000 quadros no projeto e 60 novos quadros por minuto no projeto. Não existe expiração automática de quadros.
+
+## Acesso público e banco
+
+Não há autenticação, como solicitado. Quem tiver **ou descobrir** um código pode ler e editar o quadro. Cinco letras não são uma senha. A apresentação simplifica a tela e impede escrita naquela conexão do aplicativo; não cria uma permissão protegida, pois o mesmo código abre a edição.
+
+As tabelas ficam em um schema privado, com RLS e sem acesso direto concedido a `anon` ou `authenticated`. O navegador usa apenas as quatro funções `shareboard_*`, que recebem um código de quadro e validam os dados. Não há RPC para listar todos os quadros. Nenhuma chave administrativa é enviada ao navegador.
+
+O advisor do Supabase sinaliza a execução pública das funções `SECURITY DEFINER` e tabelas com RLS sem políticas. Isso corresponde ao desenho intencional da aplicação: funções públicas específicas sobre tabelas privadas. As funções têm `search_path` fixado, não usam SQL dinâmico e são cobertas por testes com o papel `anon`.
+
+## Alternativa local Node.js / SQLite
+
+Para usar o backend original, remova as variáveis Supabase de `.env.local` ou defina `VITE_BACKEND=node` nesse arquivo e execute:
 
 ```sh
-docker compose up --build -d
+npm run dev
 ```
 
-O volume `shareboard-data` preserva o SQLite em `/data`. Coloque um proxy HTTPS à frente da porta 3001 e configure o encaminhamento de WebSocket. Socket.IO também usa HTTP long-polling quando o WebSocket está indisponível. Valide as conexões na rede corporativa real.
+O frontend usa a porta 5173 e encaminha `/api` e `/socket.io` ao Node na porta 3001. O banco fica em `data/shareboard.sqlite`, fora do Git.
 
-Verificação do serviço: `GET /api/health` retorna `{"ok":true}`. Faça backup do banco e de seus arquivos WAL com uma ferramenta de backup SQLite ou com o serviço parado. O projeto não possui expiração automática de quadros.
+Para hospedar essa alternativa, existem `Dockerfile` e `compose.yaml`. Use um volume persistente em `/data`, uma única instância e um proxy HTTPS. Configure `DATA_DIR`, `PORT`, `HOST`, `ALLOWED_ORIGINS` e, conforme a infraestrutura, `TRUST_PROXY`. Um frontend separado pode usar `VITE_SERVER_URL` no lugar das variáveis Supabase. Essa alternativa não é necessária para a publicação atual.
 
 ## Gestos e atalhos
 
-No iPad, a Apple Pencil desenha. Com **Desenhar com o dedo** desativado, o toque navega; com dois dedos, arraste e faça pinça para navegar e ampliar. O código ignora toques enquanto recebe um traço ativo da caneta, mas a rejeição de palma também depende do dispositivo e do Safari. Pressão usa `PointerEvent.pressure`; amostras agrupadas são aproveitadas quando disponíveis. Duplo toque e squeeze do hardware da Apple Pencil não são implementados.
+No iPad, a Apple Pencil desenha. Com **Desenhar com o dedo** desativado, o toque navega; com dois dedos, arraste e faça pinça para navegar e ampliar. A caneta tem prioridade sobre um toque já iniciado, e toques são ignorados durante seu traço. A rejeição de palma também depende do dispositivo e do Safari. Duplo toque e squeeze do hardware da Apple Pencil não são implementados.
 
 | Ação                         | Atalho                                      |
 | ---------------------------- | ------------------------------------------- |
@@ -94,19 +104,15 @@ No iPad, a Apple Pencil desenha. Com **Desenhar com o dedo** desativado, o toque
 | Retângulo / elipse / losango | `R` / `O` / `D`                             |
 | Seta / linha / texto         | `A` / `L` / `T`                             |
 | Mover temporariamente        | Segurar `Espaço` e arrastar                 |
-| Zoom                         | `⌘/Ctrl` + rolagem; botões `+` / `−`; pinça |
+| Zoom                         | `⌘/Ctrl` + rolagem, botões `+` / `−`, pinça |
 | Enquadrar todo o desenho     | `0`                                         |
 | Desfazer / refazer           | `⌘/Ctrl Z` / `⌘/Ctrl Shift Z`               |
-| Excluir objeto selecionado   | `Delete` / `Backspace`                      |
+| Excluir seleção              | `Delete` / `Backspace`                      |
 | Formas proporcionais         | `Shift` ao desenhar                         |
 | Salvar texto / nova linha    | `⌘/Ctrl Enter` / `Enter`                    |
-| Editar texto existente       | Ferramenta selecionar e duplo clique        |
+| Editar texto existente       | Selecionar e dar duplo clique               |
 
-Desfazer/refazer trata as ações deste navegador, sem apagar os objetos criados por outros participantes. Editar simultaneamente o mesmo objeto usa a última operação recebida pelo servidor. Ao voltar ao quadro, o histórico de desfazer começa de novo; os objetos permanecem salvos.
-
-## Acesso público
-
-Não há autenticação, como solicitado. Quem tiver **ou descobrir** um código pode ler e editar o quadro. Cinco letras não são uma senha. O link de apresentação restringe a conexão à leitura e simplifica a interface; não cria um papel protegido, pois o mesmo código abre a edição. O CORS restringe as origens no navegador e não substitui autenticação. Não há listagem pública de salas pela API.
+Desfazer/refazer trata as ações deste navegador. Alterações concorrentes do mesmo objeto usam a última operação recebida pelo banco. O histórico de desfazer recomeça ao reabrir o quadro; os objetos permanecem salvos.
 
 ## Verificação
 
@@ -115,9 +121,10 @@ npm run check
 npm test
 npx playwright install chromium webkit
 npm run test:e2e
+npm run test:supabase
 npm run build
 ```
 
-Os testes de integração cobrem geração de códigos, sincronização, reconexão por snapshot, idempotência, validação, apresentação, long-polling e persistência. Os testes de navegador usam Chromium e WebKit e incluem colaboração entre contextos independentes, fila offline, formas, texto, histórico, exportação, screenshots de desktop/mobile e entrada de caneta/toque via CDP no Chromium.
+`npm test` cobre o servidor original e as migrações Postgres executadas localmente pelo PGlite. `test:e2e` verifica o backend Node em Chromium e WebKit. `test:supabase` usa as variáveis de `.env.local`, cria quadros no Supabase real e testa colaboração, apresentação, fila offline, fallback HTTP e mensagens não confiáveis. Os códigos dos quadros de teste são registrados em `artifacts/supabase-test-boards.json` para limpeza administrativa posterior. Screenshots ficam em `artifacts/`.
 
-WebKit automatizado e entrada de caneta simulada não substituem a validação com Apple Pencil em um iPad físico. As screenshots são gravadas em `artifacts/`.
+WebKit automatizado e entrada de caneta simulada não substituem a validação com Apple Pencil em um iPad físico. Resultados da entrega em [VALIDATION.md](VALIDATION.md).

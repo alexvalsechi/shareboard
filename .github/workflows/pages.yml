@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v4
@@ -28,12 +30,16 @@ jobs:
       - name: Check backend configuration
         shell: bash
         run: |
-          if [[ -z "$VITE_SERVER_URL" ]]; then
-            echo "::warning::Frontend checks will run. Deployment is skipped until repository variable VITE_SERVER_URL contains your HTTPS backend URL."
-            echo "### Deployment pending" >> "$GITHUB_STEP_SUMMARY"
-            echo "Set VITE_SERVER_URL under Settings > Secrets and variables > Actions > Variables, then rerun this workflow." >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$VITE_SUPABASE_URL" || -n "$VITE_SUPABASE_PUBLISHABLE_KEY" ]]; then
+            if [[ ! "$VITE_SUPABASE_URL" =~ ^https:// || -z "$VITE_SUPABASE_PUBLISHABLE_KEY" ]]; then
+              echo "::error::Set both VITE_SUPABASE_URL (HTTPS) and VITE_SUPABASE_PUBLISHABLE_KEY in repository variables."
+              exit 1
+            fi
+          elif [[ -z "$VITE_SERVER_URL" ]]; then
+            echo "::error::Configure Supabase repository variables VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY."
+            exit 1
           elif [[ ! "$VITE_SERVER_URL" =~ ^https:// ]]; then
-            echo "::error::Set repository variable VITE_SERVER_URL to your HTTPS Node backend URL (Settings > Secrets and variables > Actions > Variables)."
+            echo "::error::VITE_SERVER_URL must use HTTPS."
             exit 1
           fi
       - run: npm ci
@@ -41,13 +47,11 @@ jobs:
       - run: npm test
       - run: npm run build:web
       - uses: actions/configure-pages@v5
-        if: ${{ vars.VITE_SERVER_URL != '' }}
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist
   deploy:
     needs: build
-    if: ${{ vars.VITE_SERVER_URL != '' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages

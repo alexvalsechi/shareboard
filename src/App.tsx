@@ -45,12 +45,12 @@ import { exportPng, type Camera } from "./board/render";
 import {
   boardUrl,
   rememberBoard,
-  serverUrl,
   storage,
   uid,
   type RecentBoard,
 } from "./storage";
 import { useBoard } from "./useBoard";
+import { createBoard } from "./backend";
 
 const colors = [
   { value: "#202633", label: "Grafite" },
@@ -165,20 +165,9 @@ function Home() {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`${serverUrl}/api/boards`, {
-        method: "POST",
-        signal: AbortSignal.timeout(15000),
-      });
-      const result = (await response.json()) as {
-        code?: string;
-        error?: string;
-      };
-      if (!response.ok || !result.code)
-        throw new Error(
-          result.error || "Não foi possível criar o quadro. Tente novamente.",
-        );
-      rememberBoard(result.code, "Quadro sem título");
-      location.hash = result.code;
+      const code = await createBoard();
+      rememberBoard(code, "Quadro sem título");
+      location.hash = code;
     } catch (e) {
       setError(
         e instanceof Error && e.name !== "SyntaxError" && e.name !== "TypeError"

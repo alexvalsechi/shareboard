@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-Stack aprovada: React e TypeScript com Vite; Node.js, Socket.IO e SQLite para sincronização e persistência. Frontend no GitHub Pages do repositório https://github.com/alexvalsechi/shareboard. O backend precisa de hospedagem separada com disco persistente, ainda não escolhida. Rotas em hash preservam links diretos e recarregamento no GitHub Pages.
+React e TypeScript com Vite. Frontend no GitHub Pages do repositório https://github.com/alexvalsechi/shareboard. Backend de produção em Supabase (Postgres + Realtime), escolhido pelo usuário para usar o plano Free, sem servidor Node separado. Node.js, Socket.IO e SQLite continuam disponíveis como alternativa local. Rotas em hash preservam links diretos e recarregamento no GitHub Pages.
 
 ## Users
 

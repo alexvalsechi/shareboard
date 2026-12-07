@@ -38,10 +38,6 @@ export function rememberBoard(code: string, title: string) {
     ].slice(0, 6),
   );
 }
-export const serverUrl = (import.meta.env.VITE_SERVER_URL || "").replace(
-  /\/$/,
-  "",
-);
 export function boardUrl(code: string, viewer = false) {
   const url = new URL(location.href);
   url.hash = `${code}${viewer ? "?view" : ""}`;

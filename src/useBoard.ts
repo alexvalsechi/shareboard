@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { io, type Socket } from "socket.io-client";
 import {
   elementSchema,
   operationSchema,
   type BoardElement,
   type BoardSnapshot,
-  type Cursor,
   type Operation,
   type Peer,
 } from "../shared/schema";
-import { rememberBoard, serverUrl, storage, uid } from "./storage";
+import { rememberBoard, storage, uid } from "./storage";
+import { createConnection } from "./backend";
+import { storagePrefix } from "./backend/config";
+import { ConnectionError, type BoardConnection } from "./backend/types";
 import type { BoardEngine } from "./board/engine";
 
 export function useBoard(
@@ -26,218 +27,228 @@ export function useBoard(
   const [saveError, setSaveError] = useState("");
   const [pendingCount, setPendingCount] = useState(0);
   const [peers, setPeers] = useState<Peer[]>([]);
-  const map = useRef(new Map<string, BoardElement>());
+  const authoritative = useRef(new Map<string, BoardElement>());
+  const visible = useRef(new Map<string, BoardElement>());
   const pending = useRef<Operation[]>([]);
   const history = useRef<
     { before: BoardElement | null; after: BoardElement | null; id: string }[]
   >([]);
   const redoHistory = useRef<typeof history.current>([]);
   const [historyCounts, setHistoryCounts] = useState({ undo: 0, redo: 0 });
-  const socket = useRef<Socket | null>(null);
+  const connection = useRef<BoardConnection | null>(null);
   const ready = useRef(false);
   const flushing = useRef(false);
   const titleRef = useRef(title);
+  const previewSeen = useRef(new Map<string, number>());
+  const cacheKey = `${storagePrefix}:cache:${code}`;
+  const queueKey = `${storagePrefix}:pending:${code}`;
   const publish = useCallback(() => {
-    const list = [...map.current.values()];
+    // Keep server state separate from queued edits so a delayed acknowledgement
+    // cannot hide a newer concurrent edit after the local queue drains.
+    const map = new Map(authoritative.current);
+    for (const op of pending.current) {
+      if (op.element) map.set(op.elementId, op.element);
+      else map.delete(op.elementId);
+    }
+    visible.current = map;
+    const list = [...map.values()];
     setElements(list);
     if (engine.current) {
       engine.current.elements = list;
       engine.current.invalidate();
     }
-    storage.set(`shareboard:cache:${code}`, {
-      code,
-      title: titleRef.current,
-      elements: list,
-    });
-  }, [code, engine]);
+    storage.set(cacheKey, { code, title: titleRef.current, elements: list });
+  }, [code, cacheKey, engine]);
   const persistQueue = useCallback(() => {
     setPendingCount(pending.current.length);
-    if (!storage.set(`shareboard:pending:${code}`, pending.current))
+    // Presentation tabs never overwrite the editing tab's saved offline queue.
+    if (!viewer && !storage.set(queueKey, pending.current))
       setSaveError(
         "O armazenamento local está cheio. Mantenha esta aba aberta até sincronizar.",
       );
-  }, [code]);
+  }, [queueKey, viewer]);
   const flush = useCallback(async () => {
-    const s = socket.current;
-    if (!s || !ready.current || flushing.current) return;
+    const transport = connection.current;
+    if (!transport || !ready.current || flushing.current) return;
     flushing.current = true;
     try {
-      while (pending.current.length && ready.current) {
+      while (
+        pending.current.length &&
+        ready.current &&
+        transport === connection.current
+      ) {
         const op = pending.current[0];
-        const result = (await s.timeout(8000).emitWithAck("operation", op)) as {
-          ok?: boolean;
-          error?: string;
-        };
-        if (result.error) {
-          setSaveError(result.error);
-          break;
-        }
+        await transport.apply(op);
+        if (transport !== connection.current) return;
         if (pending.current[0]?.id === op.id) pending.current.shift();
         persistQueue();
+        publish();
         setSaveError("");
       }
-    } catch {
-      /* The queue is retained and retried when the connection returns. */
+    } catch (error) {
+      if (transport === connection.current) {
+        if (error instanceof ConnectionError) {
+          ready.current = false;
+          setStatus("offline");
+        } else
+          setSaveError(
+            error instanceof Error
+              ? error.message
+              : "Não foi possível salvar. Tentaremos novamente.",
+          );
+      }
     } finally {
       flushing.current = false;
     }
-  }, [persistQueue]);
+  }, [persistQueue, publish]);
 
   useEffect(() => {
     let disposed = false;
-    map.current.clear();
-    pending.current = [];
+    let transport: BoardConnection | null = null;
+    authoritative.current.clear();
+    visible.current.clear();
     history.current = [];
     redoHistory.current = [];
-    const cached = storage.get<BoardSnapshot | null>(
-      `shareboard:cache:${code}`,
-      null,
-    );
+    const cached = storage.get<BoardSnapshot | null>(cacheKey, null);
     if (cached && Array.isArray(cached.elements)) {
-      for (const e of cached.elements)
-        if (elementSchema.safeParse(e).success) map.current.set(e.id, e);
+      for (const element of cached.elements)
+        if (elementSchema.safeParse(element).success)
+          authoritative.current.set(element.id, element);
       setTitle(cached.title);
       titleRef.current = cached.title;
-      publish();
     }
-    pending.current = viewer
-      ? []
-      : storage
-          .get<Operation[]>(`shareboard:pending:${code}`, [])
-          .filter((op) => operationSchema.safeParse(op).success);
+    const storedQueue = storage.get<unknown>(queueKey, []);
+    pending.current =
+      !viewer && Array.isArray(storedQueue)
+        ? storedQueue.filter((op) => operationSchema.safeParse(op).success)
+        : [];
     persistQueue();
-    const s = io(serverUrl || undefined, {
-      autoConnect: false,
-      transports: ["polling", "websocket"],
-      reconnectionDelayMax: 4000,
-    });
-    socket.current = s;
-    s.on("connect", () => {
-      void s
-        .timeout(10000)
-        .emitWithAck("join", { code, viewer })
-        .then((result: { snapshot?: BoardSnapshot; error?: string }) => {
-          if (disposed) return;
-          if (result.error || !result.snapshot) {
-            setError(result.error || "Não foi possível abrir este quadro.");
-            setStatus("error");
-            return;
-          }
-          map.current = new Map(result.snapshot.elements.map((e) => [e.id, e]));
-          for (const op of pending.current) {
-            if (op.element) map.current.set(op.elementId, op.element);
-            else map.current.delete(op.elementId);
-          }
-          titleRef.current = result.snapshot.title;
-          setTitle(result.snapshot.title);
+    publish();
+    void createConnection(code, viewer, {
+      snapshot(snapshot) {
+        if (disposed) return;
+        authoritative.current = new Map(
+          snapshot.elements.map((e) => [e.id, e]),
+        );
+        titleRef.current = snapshot.title;
+        setTitle(snapshot.title);
+        rememberBoard(code, snapshot.title);
+        engine.current?.previews.clear();
+        engine.current?.cursors.clear();
+        publish();
+      },
+      status(value) {
+        if (disposed) return;
+        ready.current = value === "connected";
+        setStatus(value);
+        if (value === "connected") {
+          setError("");
+          void flush();
+        } else {
+          setPeers([]);
           engine.current?.previews.clear();
           engine.current?.cursors.clear();
-          rememberBoard(code, result.snapshot.title);
-          publish();
-          setError("");
-          setStatus("connected");
-          ready.current = true;
-          void flush();
-        })
-        .catch(() => {
-          if (!disposed) {
-            setStatus("offline");
-            s.disconnect();
-            s.connect();
-          }
-        });
-    });
-    s.on("disconnect", (reason) => {
-      ready.current = false;
-      setStatus("offline");
-      setPeers([]);
-      engine.current?.previews.clear();
-      engine.current?.cursors.clear();
-      engine.current?.invalidate();
-      if (reason === "io server disconnect")
-        setSaveError(
-          "Muitas alterações por segundo. Recarregue a página para reconectar.",
-        );
-    });
-    s.on("connect_error", () => {
-      ready.current = false;
-      setStatus("offline");
-    });
-    s.on("operation", (op: Operation) => {
-      if (op.element) map.current.set(op.elementId, op.element);
-      else map.current.delete(op.elementId);
-      // Pending local edits retain their order over delayed acknowledgements.
-      for (const local of pending.current)
-        if (local.elementId === op.elementId) {
-          if (local.element) map.current.set(local.elementId, local.element);
-          else map.current.delete(local.elementId);
+          engine.current?.invalidate();
         }
-      publish();
-    });
-    s.on("title", (value: string) => {
-      titleRef.current = value;
-      setTitle(value);
-      rememberBoard(code, value);
-    });
-    s.on("presence", setPeers);
-    s.on(
-      "preview",
-      ({ peer, element }: { peer: string; element: BoardElement }) => {
-        engine.current?.previews.set(peer, element);
+      },
+      error(message) {
+        if (!disposed) {
+          ready.current = false;
+          setError(message);
+          setStatus("error");
+        }
+      },
+      operation(op) {
+        if (disposed || !operationSchema.safeParse(op).success) return;
+        if (op.element) authoritative.current.set(op.elementId, op.element);
+        else authoritative.current.delete(op.elementId);
+        publish();
+      },
+      title(value) {
+        if (!disposed) {
+          titleRef.current = value;
+          setTitle(value);
+          rememberBoard(code, value);
+        }
+      },
+      presence(value) {
+        if (!disposed) setPeers(value);
+      },
+      preview(peer, element) {
+        if (disposed) return;
+        if (element) {
+          engine.current?.previews.set(peer, element);
+          previewSeen.current.set(peer, Date.now());
+        } else {
+          engine.current?.previews.delete(peer);
+          previewSeen.current.delete(peer);
+        }
         engine.current?.invalidate();
       },
-    );
-    s.on("preview:end", ({ peer, id }: { peer: string; id: string }) => {
-      if (engine.current?.previews.get(peer)?.id === id)
-        engine.current.previews.delete(peer);
-      engine.current?.invalidate();
-    });
-    s.on("preview:clear", (peer: string) => {
-      engine.current?.previews.delete(peer);
-      engine.current?.invalidate();
-    });
-    s.on("cursor", (cursor: Cursor) => {
-      engine.current?.cursors.set(cursor.id, cursor);
-      engine.current?.invalidate();
-    });
-    s.on("cursor:remove", (id: string) => {
-      engine.current?.cursors.delete(id);
-      engine.current?.invalidate();
-    });
+      cursor(cursor) {
+        if (!disposed) {
+          engine.current?.cursors.set(cursor.id, cursor);
+          engine.current?.invalidate();
+        }
+      },
+      leave(peer) {
+        if (!disposed) {
+          engine.current?.previews.delete(peer);
+          engine.current?.cursors.delete(peer);
+          previewSeen.current.delete(peer);
+          engine.current?.invalidate();
+        }
+      },
+    })
+      .then((value) => {
+        if (disposed) {
+          value.destroy();
+          return;
+        }
+        transport = value;
+        connection.current = value;
+        value.connect();
+      })
+      .catch(() => {
+        if (!disposed) {
+          setError(
+            "Não foi possível carregar a conexão do quadro. Recarregue a página.",
+          );
+          setStatus("error");
+        }
+      });
     const offline = () => {
-      s.disconnect();
       ready.current = false;
+      transport?.disconnect();
       setStatus("offline");
     };
-    const online = () => {
-      s.connect();
-    };
+    const online = () => transport?.connect();
     window.addEventListener("offline", offline);
     window.addEventListener("online", online);
-    s.connect();
     const retry = setInterval(() => {
-      if (ready.current && !saveError) void flush();
+      if (ready.current) void flush();
+      for (const [peer, time] of previewSeen.current)
+        if (Date.now() - time > 5000) {
+          engine.current?.previews.delete(peer);
+          previewSeen.current.delete(peer);
+          engine.current?.invalidate();
+        }
     }, 4000);
     return () => {
       disposed = true;
       ready.current = false;
-      socket.current = null;
-      s.disconnect();
+      connection.current = null;
+      transport?.destroy();
       clearInterval(retry);
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
     };
-    // The connection lifecycle is bound to this board, rather than UI state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, viewer, engine, flush, persistQueue, publish]);
+  }, [code, viewer, cacheKey, queueKey, engine, flush, persistQueue, publish]);
 
   const enqueue = useCallback(
     (element: BoardElement | null, id: string) => {
       if (viewer) return;
-      const op: Operation = { id: uid(), elementId: id, element };
-      if (element) map.current.set(id, element);
-      else map.current.delete(id);
-      pending.current.push(op);
+      pending.current.push({ id: uid(), elementId: id, element });
       persistQueue();
       publish();
       void flush();
@@ -253,7 +264,7 @@ export function useBoard(
     (element: BoardElement | null, id: string) => {
       if (viewer) return;
       history.current.push({
-        before: map.current.get(id) || null,
+        before: visible.current.get(id) || null,
         after: element ? structuredClone(element) : null,
         id,
       });
@@ -281,20 +292,15 @@ export function useBoard(
     }
   };
   const preview = useCallback((element: BoardElement | null) => {
-    if (!ready.current) return;
-    if (element) socket.current?.volatile.emit("preview", element);
-    else socket.current?.emit("preview:cancel");
+    if (ready.current) connection.current?.preview(element);
   }, []);
   const cursor = useCallback((x: number, y: number) => {
-    if (ready.current) socket.current?.volatile.emit("cursor", { x, y });
+    if (ready.current) connection.current?.cursor(x, y);
   }, []);
   const rename = async (value: string) => {
-    if (!ready.current || !socket.current)
+    if (!ready.current || !connection.current)
       throw new Error("Reconecte para alterar o nome do quadro.");
-    const result = (await socket.current
-      .timeout(8000)
-      .emitWithAck("rename", value)) as { error?: string };
-    if (result.error) throw new Error(result.error);
+    await connection.current.rename(value);
   };
   return {
     elements,
