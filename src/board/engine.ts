@@ -69,7 +69,7 @@ export class BoardEngine {
   private space = false;
   private lastPreview = 0;
   private lastCursor = 0;
-  private penDown = false;
+  private activePen: number | null = null;
   private followedViewport: Viewport | null = null;
   private resizeObserver: ResizeObserver;
   private abort = new AbortController();
@@ -88,9 +88,19 @@ export class BoardEngine {
     const signal = this.abort.signal;
     canvas.addEventListener("pointerdown", this.down, { signal });
     canvas.addEventListener("pointermove", this.move, { signal });
-    canvas.addEventListener("pointerup", this.up, { signal });
-    canvas.addEventListener("pointercancel", this.cancel, { signal });
+    // Release can arrive outside the canvas if capture was interrupted.
+    document.addEventListener("pointerup", this.up, { signal });
+    document.addEventListener("pointercancel", this.cancel, { signal });
     canvas.addEventListener("lostpointercapture", this.lostCapture, { signal });
+    // Safari also sends Touch Events for Pencil. Cancelling Pointer Events or
+    // touch-action alone does not stop native Scribble from claiming quick
+    // tap/lift/stroke sequences. Keep drawing on the single pointer pipeline;
+    // cancel only the native recognizer on this non-text canvas.
+    for (const name of ["touchstart", "touchmove", "touchend"])
+      canvas.addEventListener(name, this.preventNativeTouch, {
+        passive: false,
+        signal,
+      });
     canvas.addEventListener("wheel", this.wheel, { passive: false, signal });
     canvas.addEventListener("contextmenu", (e) => e.preventDefault(), {
       signal,
@@ -225,6 +235,9 @@ export class BoardEngine {
     this.callbacks.preview(null);
     this.invalidate();
   }
+  private preventNativeTouch = (e: Event) => {
+    if (e.cancelable) e.preventDefault();
+  };
   private down = (e: PointerEvent) => {
     if (this.followedViewport) return;
     if (
@@ -234,8 +247,14 @@ export class BoardEngine {
     )
       return;
     e.preventDefault();
-    if (e.pointerType === "touch" && this.penDown) return;
-    this.canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === "touch" && this.activePen !== null) return;
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch (error) {
+      // A stale/interrupted browser pointer must not abort the next letter.
+      if (!(error instanceof DOMException) || error.name !== "NotFoundError")
+        throw error;
+    }
     if (e.pointerType === "touch") {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.touches.size >= 2) {
@@ -246,8 +265,11 @@ export class BoardEngine {
     }
     if (e.pointerType === "pen") {
       // The Pencil takes priority even if a palm/finger touched the screen first.
-      if (!this.penDown && this.gesture) this.cancelDraft();
-      this.penDown = true;
+      // A fresh down is a new stroke even when Safari missed the previous up
+      // and reuses the same pointerId. Never drop this contact or join letters.
+      if (this.activePen !== null) this.finishGesture();
+      else if (this.gesture) this.cancelDraft();
+      this.activePen = e.pointerId;
       this.touches.clear();
       this.pinch = null;
     }
@@ -345,7 +367,13 @@ export class BoardEngine {
   }
   private move = (e: PointerEvent) => {
     if (this.followedViewport) return;
-    if (e.pointerType === "touch" && this.penDown) return;
+    if (e.pointerType === "touch" && this.activePen !== null) return;
+    if (e.pointerId === this.activePen && e.buttons === 0 && e.pressure === 0) {
+      // A hover after a missed up is a boundary, never more ink.
+      this.activePen = null;
+      this.finishGesture();
+      return;
+    }
     if (this.touches.has(e.pointerId)) {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.touches.size >= 2) {
@@ -418,27 +446,7 @@ export class BoardEngine {
     }
     if (g.kind === "draw" && this.draft) {
       if (this.draft.type === "pen") {
-        const events =
-          typeof e.getCoalescedEvents === "function"
-            ? e.getCoalescedEvents()
-            : [e];
-        for (const event of events.length ? events : [e]) {
-          const point = this.at(event);
-          const rel: Point = [
-            point[0] - this.draft.x,
-            point[1] - this.draft.y,
-            point[2],
-          ];
-          const last = this.draft.points.at(-1)!;
-          if (
-            Math.hypot(rel[0] - last[0], rel[1] - last[1]) >
-              0.4 / this.camera.zoom &&
-            this.draft.points.length < 12000
-          )
-            this.draft.points.push(rel);
-        }
-        // New identity invalidates the cached pressure outline.
-        this.draft = { ...this.draft };
+        this.appendPenSamples(e);
       } else {
         let w = p[0] - g.start[0];
         let h = p[1] - g.start[1];
@@ -456,8 +464,34 @@ export class BoardEngine {
       this.lastPreview = Date.now();
     }
   };
+  private appendPenSamples(e: PointerEvent) {
+    if (this.draft?.type !== "pen") return;
+    const coalesced =
+      typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
+    for (const event of [...coalesced, e]) {
+      const point = this.at(event);
+      const last = this.draft.points.at(-1)!;
+      // pointerup has zero pressure. Retain the last contact's pressure rather
+      // than substituting 0.5 and swelling the end of a light pen stroke.
+      if (e.type === "pointerup" && event.pressure === 0) point[2] = last[2];
+      const rel: Point = [
+        point[0] - this.draft.x,
+        point[1] - this.draft.y,
+        point[2],
+      ];
+      if (
+        Math.hypot(rel[0] - last[0], rel[1] - last[1]) >
+          0.4 / this.camera.zoom &&
+        this.draft.points.length < 12000
+      )
+        this.draft.points.push(rel);
+    }
+    // New identity invalidates the cached pressure outline.
+    this.draft = { ...this.draft };
+  }
   private up = (e: PointerEvent) => {
-    if (e.pointerType === "pen") this.penDown = false;
+    if (!this.tracks(e.pointerId)) return;
+    if (e.pointerId === this.activePen) this.activePen = null;
     this.touches.delete(e.pointerId);
     if (this.pinch) {
       this.pinch = null;
@@ -469,33 +503,48 @@ export class BoardEngine {
       return;
     }
     if (this.gesture?.id !== e.pointerId) return;
-    if (this.draft) {
-      if (
-        this.draft.type === "pen" ||
-        Math.abs(this.draft.width) > 2 ||
-        Math.abs(this.draft.height) > 2
-      )
-        this.callbacks.commit(this.draft, this.draft.id);
-      this.draft = null;
-    }
+    // Very fast strokes may have no pointermove at all. Their release still
+    // carries ink, so sample it before committing the stroke.
+    if (this.gesture.kind === "draw") this.appendPenSamples(e);
+    this.finishGesture();
+  };
+  private finishGesture() {
+    const draft = this.draft;
+    this.draft = null;
     this.gesture = null;
+    if (draft) {
+      if (
+        draft.type === "pen" ||
+        Math.abs(draft.width) > 2 ||
+        Math.abs(draft.height) > 2
+      )
+        this.callbacks.commit(draft, draft.id);
+    }
     this.callbacks.preview(null);
     this.invalidate();
-  };
+  }
+  private tracks(id: number) {
+    return (
+      this.activePen === id || this.gesture?.id === id || this.touches.has(id)
+    );
+  }
   private cancel = (e: PointerEvent) => {
+    if (!this.tracks(e.pointerId)) return;
     if (
-      e.pointerType === "pen" &&
+      e.pointerId === this.activePen &&
       this.gesture?.id === e.pointerId &&
       this.draft?.type === "pen"
     ) {
       // If the browser cancels Pencil input, keep the handwriting received so
       // far rather than discarding the entire stroke.
-      this.up(e);
+      // Cancellation/capture-loss coordinates are not new contact samples.
+      this.activePen = null;
+      this.finishGesture();
       return;
     }
     this.touches.delete(e.pointerId);
     this.pinch = null;
-    if (e.pointerType === "pen") this.penDown = false;
+    if (e.pointerId === this.activePen) this.activePen = null;
     if (this.gesture?.id === e.pointerId) this.cancelDraft();
   };
   private lostCapture = (e: PointerEvent) => {
@@ -540,7 +589,9 @@ export class BoardEngine {
   };
   private blur = () => {
     this.space = false;
-    this.penDown = false;
+    if (this.activePen !== null && this.draft?.type === "pen")
+      this.finishGesture();
+    this.activePen = null;
     this.touches.clear();
     this.pinch = null;
     this.canvas.style.cursor = "";

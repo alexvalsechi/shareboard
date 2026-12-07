@@ -110,6 +110,10 @@ Use a própria Pencil nos controles de zoom ou na ferramenta mão para navegar. 
 
 Um contato da mão já apoiado quando a escrita começa permanece rejeitado até sair da tela. Cliques de compatibilidade também são filtrados. Se o navegador cancelar a entrada da caneta, a parte recebida do traço livre é preservada.
 
+Traços rápidos também registram a posição final ao levantar a ponta, mesmo sem eventos intermediários de movimento. Se uma liberação não chegar, o próximo contato inicia outro traço e preserva a escrita anterior; movimentos da caneta suspensa não viram linhas. Cancelamento, perda de captura e perda de foco preservam a parte já recebida da escrita.
+
+O canvas cancela os eventos nativos de toque, mantendo o desenho em Pointer Events, para reduzir a interferência do reconhecimento de escrita do Safari. Se ainda faltarem letras no iPad, compare temporariamente com **Ajustes → Apple Pencil → Escrever à Mão** desativado ([instrução da Apple](https://support.apple.com/pt-br/guide/ipad/ipad355ab2a7/ipados)). Esse teste ajuda a separar eventos perdidos pelo sistema de falhas do aplicativo; o site não altera esse ajuste. O [WebKit já registrou um problema semelhante](https://bugs.webkit.org/show_bug.cgi?id=217430), marcado como corrigido em uma versão antiga, o que não confirma a causa no dispositivo atual.
+
 Essa proteção é feita pela aplicação sobre Pointer Events; ela não configura a rejeição nativa da palma do iPad. O resultado também depende do dispositivo e do Safari, e ainda precisa ser conferido com Apple Pencil física. Duplo toque e squeeze do hardware da Apple Pencil não são implementados.
 
 | Ação                         | Atalho                                      |

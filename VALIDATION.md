@@ -10,8 +10,8 @@ Data: 6 de dezembro de 2026.
 | Build de produção do frontend e backend           | Aprovado                                                                         |
 | Integração do servidor / SQLite                   | 7 testes aprovados                                                               |
 | Migrações Postgres sob o papel `anon`, via PGlite | 7 testes aprovados                                                               |
-| Navegador Chromium                                | 12 testes aprovados                                                              |
-| Navegador WebKit                                  | 10 testes aprovados; 2 testes de CDP ignorados por serem específicos do Chromium |
+| Navegador Chromium                                | 17 testes aprovados                                                              |
+| Navegador WebKit                                  | 14 testes aprovados; 3 testes de CDP ignorados por serem específicos do Chromium |
 | Supabase real / Chromium                          | 8 testes aprovados                                                               |
 | Supabase real / WebKit                            | 8 testes aprovados                                                               |
 | Dependências de produção                          | `npm audit --omit=dev`: nenhuma vulnerabilidade reportada                        |
@@ -53,6 +53,18 @@ A proteção cobre todo o quadro, incluindo botões, campos e cliques de compati
 Os casos em `e2e/pencil.spec.ts` verificam toques reais sobre os controles com eventos de caneta simulados, pausa superior a um segundo, persistência após recarregamento, liberação intencional por dois toques no controle, desenho com o dedo habilitado, mouse, teclado e eventos de compatibilidade sem `pointerType`. Rodam em Chromium e WebKit. Um caso CDP injeta caneta e contatos simultâneos, incluindo uma mão já apoiada antes da caneta, e verifica tipo, posição e pressão da escrita, câmera estável e cancelamento sem duplicação. A regressão da escrita desenha três letras separadas por pausas de 1,1 segundo, com novos contatos de dois dedos entre elas, e confere a coordenada de cada letra. A pinça existente foi conferida após desligar explicitamente o modo Pencil.
 
 Nesta correção foram executados build, tipos, 14 testes de integração e 22 testes de navegador; 2 casos de CDP são ignorados no WebKit. A suíte Supabase de 16 casos foi aprovada na entrega anterior e não foi repetida nesta correção de entrada, que não altera o transporte nem o banco. A aprovação automatizada não substitui a conferência com Apple Pencil física e a versão do Safari do usuário.
+
+## Letras ausentes em contatos rápidos
+
+A gravação enviada pelo usuário mostra partes da escrita ausentes com o quadro visualmente estável. No iPad Air de 5ª geração, o usuário relatou que desativar **Ajustes → Apple Pencil → Escrever à Mão** aparentemente resolveu a falha. Esse resultado aponta para interferência do reconhecimento nativo; não comprova que todas as falhas eram causadas pelo mesmo mecanismo.
+
+O motor também tinha defeitos reproduzíveis: ignorava a posição de `pointerup`, transformando um contato rápido sem `pointermove` em um ponto; podia ignorar o próximo `pointerdown` quando a liberação anterior faltava; e uma falha de captura interrompia o início do traço. Foram corrigidos o registro dos pontos finais, a separação entre contatos, a liberação fora do canvas e a preservação da escrita em cancelamento/perda de foco. Hover após uma liberação perdida encerra a escrita recebida sem adicionar linhas.
+
+O canvas agora cancela `touchstart`, `touchmove` e `touchend` com listeners não passivos para impedir o reconhecimento nativo nessa superfície. Há somente uma entrada de desenho, via Pointer Events, sem duplicar eventos de toque como traços. Os controles e os campos de texto não recebem esse cancelamento.
+
+Os quatro casos novos de `e2e/handwriting.spec.ts` falharam no código anterior e passaram após a correção. Exercitam 30 contatos rápidos com e sem amostras intermediárias, pressão na liberação, ID de caneta reutilizado, ausência de liberação, hover, liberação no documento, erro de captura, cancelamento com coordenadas zero, perda de foco e cancelamento do reconhecimento nativo. Rodam em Chromium e WebKit. Um caso CDP adicional desenha 20 traços curtos sem movimentos intermediários, confere cada ponto final no servidor e recarrega a página para verificar a persistência. A câmera é conferida antes do recarregamento, pois abrir um quadro salvo ajusta o enquadramento ao conteúdo.
+
+Build e tipos aprovados, com 14 testes de integração e 31 testes de navegador aprovados; 3 casos específicos de CDP são ignorados no WebKit. O efeito da proteção nova com **Escrever à Mão ativado** ainda requer teste no iPad físico. O teste relatado pelo usuário foi feito com a versão anterior do site e o recurso do iPad desativado.
 
 ## Migração para Supabase
 

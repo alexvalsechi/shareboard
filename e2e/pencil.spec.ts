@@ -389,3 +389,57 @@ test("mixed pen and palm input preserves handwriting, pressure and camera", asyn
     page.getByRole("button", { name: "Modo Pencil", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
 });
+
+test("rapid Pencil lifts save every short stroke and survive reload", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Pen injection requires CDP.");
+  const code = await create(page);
+  const cdp = await context.newCDPSession(page);
+  // No move and no pause between contacts: dots/crossbars must not be reduced
+  // to a start point or swallowed while the previous stroke is being saved.
+  for (let stroke = 0; stroke < 20; stroke++) {
+    const x = 250 + stroke * 12;
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y: 300,
+      button: "left",
+      buttons: 1,
+      pointerType: "pen",
+      force: 0.6,
+    });
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: x + 6,
+      y: 320,
+      button: "left",
+      buttons: 0,
+      pointerType: "pen",
+      force: 0,
+    });
+  }
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/boards/${code}`)).json()).elements
+          .length,
+    )
+    .toBe(20);
+  await expect(page.locator(".zoom-value")).toHaveText("100%");
+  await page.reload();
+  await expect(page.getByText("Sincronizado", { exact: true })).toBeVisible();
+  const data = await (await page.request.get(`/api/boards/${code}`)).json();
+  const strokes = data.elements.sort(
+    (a: { x: number }, b: { x: number }) => a.x - b.x,
+  );
+  for (let index = 0; index < strokes.length; index++) {
+    expect(strokes[index].x).toBeCloseTo(250 + index * 12);
+    expect(strokes[index].points.map((p: number[]) => p.slice(0, 2))).toEqual([
+      [0, 0],
+      [6, 20],
+    ]);
+  }
+});
