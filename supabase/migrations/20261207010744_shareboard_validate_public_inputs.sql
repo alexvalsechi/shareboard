@@ -92,4 +92,3 @@ begin
   return jsonb_build_object('version', next_version, 'duplicate', false);
 end;
 $$;
-

@@ -39,6 +39,12 @@ Os testes contra o Supabase real cobriram criação sem chamadas de autenticaç�
 
 As variáveis públicas do frontend foram configuradas no GitHub Actions e o GitHub Pages foi habilitado com publicação por workflow. O destino de publicação é https://alexvalsechi.github.io/shareboard/.
 
+## Verificação do site publicado
+
+O workflow de publicação concluiu com sucesso. O endereço público respondeu HTTP 200 e foi testado em Chromium e WebKit, com sessões independentes e sem login. A criação do quadro, o nome persistido, a presença de duas telas, o desenho sincronizado, o modo de apresentação, o desfazer e o recarregamento foram verificados no site publicado. Nenhum erro JavaScript ou chamada ao Supabase Auth foi observado nesse fluxo.
+
+O resultado do teste e as screenshots de produção estão em `artifacts/production-smoke.json`, `artifacts/production-editor.png` e `artifacts/production-viewer.png`, fora do Git. Os 22 quadros gerados pelas suítes de integração foram removidos após a validação.
+
 ## Limites da verificação
 
 - A entrada de caneta com pressão e o gesto de pinça foram simulados pelo CDP no Chromium. Ainda falta testar uma Apple Pencil em um iPad físico.
