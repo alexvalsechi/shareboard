@@ -1,14 +1,22 @@
 // A web page cannot configure the iPad digitizer's native palm rejection.
 // Reject concurrent touch contacts before they reach canvas gestures or controls,
-// and cover the short lifts between handwriting strokes as well as contact time.
-export const PENCIL_TOUCH_DELAY = 800;
+// Keep Pencil mode until explicitly released: lifting the tip ends a stroke,
+// never the handwriting session or its palm protection.
+const COMPAT_CLICK_DELAY = 800;
 
 export class PencilGuard {
   private pens = new Set<number>();
   private touches = new Set<number>();
   private rejected = new Set<number>();
   private ended = new Map<number, number>();
-  private lastPen = -Infinity;
+  private mode = false;
+  private releaseTap: {
+    id: number;
+    time: number;
+    x: number;
+    y: number;
+  } | null = null;
+  private lastReleaseTap = -Infinity;
   private lastInput: { type: string; rejected: boolean; until: number } | null =
     null;
   private abort = new AbortController();
@@ -16,6 +24,8 @@ export class PencilGuard {
   constructor(
     private root: HTMLElement,
     private onPenStart: () => void,
+    private onModeChange: (active: boolean) => void,
+    private autoEnable: (target: EventTarget | null) => boolean,
   ) {
     const options = {
       capture: true,
@@ -44,11 +54,17 @@ export class PencilGuard {
     this.abort.abort();
     this.reset();
   }
+  setMode(active: boolean) {
+    if (this.mode === active) return;
+    this.mode = active;
+    this.root.dataset.pencilMode = String(active);
+    this.releaseTap = null;
+    this.lastReleaseTap = -Infinity;
+    if (active) for (const id of this.touches) this.rejected.add(id);
+    this.onModeChange(active);
+  }
   private get protecting() {
-    return (
-      this.pens.size > 0 ||
-      performance.now() - this.lastPen < PENCIL_TOUCH_DELAY
-    );
+    return this.mode || this.pens.size > 0;
   }
   private inside(event: Event) {
     return event.target instanceof Node && this.root.contains(event.target);
@@ -72,17 +88,19 @@ export class PencilGuard {
     const end = e.type === "pointerup" || e.type === "pointercancel";
     if (e.pointerType === "pen") {
       if (down) {
+        this.releaseTap = null;
+        this.lastReleaseTap = -Infinity;
         this.pens.add(e.pointerId);
         for (const id of this.touches) this.rejected.add(id);
+        if (this.autoEnable(e.target)) this.setMode(true);
         this.onPenStart();
       }
-      if (this.pens.has(e.pointerId) || end) this.lastPen = now;
       if (end) this.pens.delete(e.pointerId);
       if (down || end)
         this.lastInput = {
           type: "pen",
           rejected: false,
-          until: now + PENCIL_TOUCH_DELAY,
+          until: now + COMPAT_CLICK_DELAY,
         };
       return;
     }
@@ -91,7 +109,7 @@ export class PencilGuard {
         this.lastInput = {
           type: e.pointerType,
           rejected: false,
-          until: now + PENCIL_TOUCH_DELAY,
+          until: now + COMPAT_CLICK_DELAY,
         };
       return;
     }
@@ -101,19 +119,62 @@ export class PencilGuard {
     }
     if (this.protecting) this.rejected.add(e.pointerId);
     const rejected = this.rejected.has(e.pointerId);
+    if (rejected) this.checkReleaseTap(e, now);
     if (down || end)
       this.lastInput = {
         type: "touch",
         rejected,
-        until: now + PENCIL_TOUCH_DELAY,
+        until: now + COMPAT_CLICK_DELAY,
       };
     if (end) {
       this.touches.delete(e.pointerId);
       this.rejected.delete(e.pointerId);
-      if (rejected) this.ended.set(e.pointerId, now + PENCIL_TOUCH_DELAY);
+      if (rejected) this.ended.set(e.pointerId, now + COMPAT_CLICK_DELAY);
     }
     if (rejected) this.block(e);
   };
+  private checkReleaseTap(e: PointerEvent, now: number) {
+    // A stationary palm or multiple contacts must never unlock the mode.
+    // Two short, separate taps on the named control are the no-Pencil escape.
+    const control =
+      e.target instanceof Element && e.target.closest("[data-pencil-toggle]");
+    if (
+      !this.mode ||
+      this.pens.size ||
+      !control ||
+      !e.isPrimary ||
+      this.touches.size !== 1
+    ) {
+      this.releaseTap = null;
+      this.lastReleaseTap = -Infinity;
+      return;
+    }
+    if (e.type === "pointerdown")
+      this.releaseTap = {
+        id: e.pointerId,
+        time: now,
+        x: e.clientX,
+        y: e.clientY,
+      };
+    const tap = this.releaseTap;
+    if (!tap || tap.id !== e.pointerId) return;
+    if (
+      Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 12 ||
+      e.type === "pointercancel"
+    ) {
+      this.releaseTap = null;
+      this.lastReleaseTap = -Infinity;
+    } else if (e.type === "pointerup") {
+      this.releaseTap = null;
+      if (now - tap.time > 350) {
+        this.lastReleaseTap = -Infinity;
+        return;
+      }
+      const interval = now - this.lastReleaseTap;
+      this.lastReleaseTap = now;
+      if (interval > 40 && interval < 450) this.setMode(false);
+    }
+  }
   private activation = (event: Event) => {
     if (!this.inside(event)) return;
     const e = event as PointerEvent;
@@ -150,6 +211,7 @@ export class PencilGuard {
     this.rejected.clear();
     this.ended.clear();
     this.lastInput = null;
-    this.lastPen = -Infinity;
+    this.releaseTap = null;
+    this.lastReleaseTap = -Infinity;
   };
 }

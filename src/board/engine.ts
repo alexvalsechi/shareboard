@@ -31,6 +31,7 @@ interface Callbacks {
   camera: (camera: Camera, viewport: Viewport) => void;
   select: (id: string | null) => void;
   text: (x: number, y: number, element?: BoardElement) => void;
+  pencilMode: (active: boolean) => void;
 }
 type Gesture =
   | { kind: "draw"; id: number; start: Point }
@@ -78,11 +79,12 @@ export class BoardEngine {
     private callbacks: Callbacks,
     inputRoot: HTMLElement = canvas,
   ) {
-    this.pencilGuard = new PencilGuard(inputRoot, () => {
-      if (this.gesture && this.touches.has(this.gesture.id)) this.cancelDraft();
-      this.touches.clear();
-      this.pinch = null;
-    });
+    this.pencilGuard = new PencilGuard(
+      inputRoot,
+      this.cancelTouchInput,
+      callbacks.pencilMode,
+      (target) => target === canvas && !this.settings.viewer,
+    );
     const signal = this.abort.signal;
     canvas.addEventListener("pointerdown", this.down, { signal });
     canvas.addEventListener("pointermove", this.move, { signal });
@@ -115,6 +117,15 @@ export class BoardEngine {
     this.abort.abort();
     this.resizeObserver.disconnect();
     cancelAnimationFrame(this.frame);
+  }
+  private cancelTouchInput = () => {
+    if (this.gesture && this.touches.has(this.gesture.id)) this.cancelDraft();
+    this.touches.clear();
+    this.pinch = null;
+  };
+  setPencilMode(active: boolean) {
+    if (active) this.cancelTouchInput();
+    this.pencilGuard.setMode(active);
   }
   world(clientX: number, clientY: number): Point {
     const r = this.canvas.getBoundingClientRect();

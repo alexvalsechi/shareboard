@@ -104,9 +104,11 @@ Para hospedar essa alternativa, existem `Dockerfile` e `compose.yaml`. Use um vo
 
 ## Gestos e atalhos
 
-No iPad, a Apple Pencil desenha. Deixe **Desenhar com o dedo** desativado ao escrever: um toque isolado não desenha nem move o quadro. Para navegar, retire a mão, levante a caneta por um instante e use dois dedos para arrastar ou fazer pinça; a ferramenta mão também permite arrastar com um dedo.
+No iPad, a Apple Pencil desenha e ativa automaticamente o **Modo Pencil**. Esse modo mantém todo o toque da mão bloqueado, no canvas e nos botões, inclusive entre letras e após pausas longas. Levantar a ponta encerra apenas o traço; não libera o toque nem altera a referência de posição e zoom. A escolha fica salva neste navegador e é restaurada ao reabrir um quadro.
 
-Durante o uso da Pencil e por 800 ms após levantá-la, os toques da mão são bloqueados no canvas e nos controles. Um contato já apoiado quando a escrita começa permanece rejeitado até sair da tela, incluindo seus cliques de compatibilidade. A própria Pencil, o mouse e o teclado continuam operando os controles. Se o navegador cancelar a entrada da caneta, a parte recebida do traço livre é preservada.
+Use a própria Pencil nos controles de zoom ou na ferramenta mão para navegar. Para voltar aos gestos com os dedos, desative o botão **Modo Pencil** com a caneta, mouse ou teclado. Também é possível retirar a mão e dar **dois toques rápidos no botão Pencil**. Um contato longo, vários contatos simultâneos ou um toque isolado nesse botão não desativam a proteção. Fora desse modo, dois dedos movem e ampliam; a ferramenta mão permite arrastar com um dedo e **Desenhar com o dedo** habilita o desenho por toque.
+
+Um contato da mão já apoiado quando a escrita começa permanece rejeitado até sair da tela. Cliques de compatibilidade também são filtrados. Se o navegador cancelar a entrada da caneta, a parte recebida do traço livre é preservada.
 
 Essa proteção é feita pela aplicação sobre Pointer Events; ela não configura a rejeição nativa da palma do iPad. O resultado também depende do dispositivo e do Safari, e ainda precisa ser conferido com Apple Pencil física. Duplo toque e squeeze do hardware da Apple Pencil não são implementados.
 

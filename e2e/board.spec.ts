@@ -314,8 +314,8 @@ test("Pencil pointer pressure is preserved and two-finger pinch changes zoom", a
   });
   const board = await (await page.request.get(`/api/boards/${code}`)).json();
   expect(board.elements[0].points.some((p: number[]) => p[2] > 0.7)).toBe(true);
-  // A short guard window covers the lifts between handwriting strokes.
-  await page.waitForTimeout(850);
+  // Touch navigation requires explicitly leaving the persistent Pencil mode.
+  await page.getByRole("button", { name: "Modo Pencil", exact: true }).click();
   await cdp.send("Input.dispatchTouchEvent", {
     type: "touchStart",
     touchPoints: [

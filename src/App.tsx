@@ -32,6 +32,7 @@ import {
   Plus,
   Redo2,
   Share2,
+  ShieldCheck,
   Square,
   Trash2,
   Type,
@@ -462,6 +463,10 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<BoardEngine | null>(null);
   const board = useBoard(code, viewer, engineRef);
+  const [pencilMode, setPencilMode] = useState(
+    () =>
+      !viewer && storage.get<boolean>("shareboard:pencil-mode", false) === true,
+  );
   const [settings, setSettings] = useState<Settings>({
     tool: "pen",
     color: colors[0].value,
@@ -517,6 +522,11 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
           actions.current.viewport(viewport);
         },
         select: setSelected,
+        pencilMode: (active) => {
+          setPencilMode(active);
+          storage.set("shareboard:pencil-mode", active);
+          if (active) setSettings((value) => ({ ...value, finger: false }));
+        },
         text: (x, y, element) => {
           textActive.current = true;
           setText({ x, y, element, value: element?.text || "" });
@@ -530,6 +540,9 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
       engineRef.current = null;
     };
   }, []);
+  useEffect(() => {
+    engineRef.current?.setPencilMode(pencilMode);
+  }, [pencilMode]);
   useEffect(() => {
     if (engineRef.current) {
       engineRef.current.settings = settings;
@@ -675,6 +688,7 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
     <div
       ref={workspaceRef}
       className={`workspace ${viewer ? "is-viewer" : ""}`}
+      data-pencil-mode={pencilMode ? "true" : "false"}
     >
       <header className="board-header">
         <Brand compact />
@@ -770,9 +784,11 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
           aria-label={
             board.following
               ? `Quadro acompanhando ${board.following.name}. Posição e zoom travados. Use Parar de acompanhar para voltar a interagir com o quadro.`
-              : viewer
-                ? "Quadro em apresentação. Arraste para mover e use os controles para ampliar."
-                : "Quadro de desenho. Use a caneta, as formas e os controles de zoom."
+              : pencilMode
+                ? "Quadro em modo Pencil. Desenhe com a caneta. Toque e pinça estão bloqueados até desligar o modo Pencil."
+                : viewer
+                  ? "Quadro em apresentação. Arraste para mover e use os controles para ampliar."
+                  : "Quadro de desenho. Use a caneta, as formas e os controles de zoom."
           }
         />
         {!viewer && !board.following && (
@@ -890,7 +906,11 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
                 : "Pegue sua caneta. O espaço é seu."}
             </p>
             {!viewer && (
-              <span>Apple Pencil desenha · dois dedos movem e ampliam</span>
+              <span>
+                {pencilMode
+                  ? "Modo Pencil ativo · toque bloqueado"
+                  : "Apple Pencil desenha · dois dedos movem e ampliam"}
+              </span>
             )}
           </div>
         )}
@@ -1001,7 +1021,32 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
           </div>
         )}
         <div className="canvas-options">
-          {!viewer && !board.following && (
+          {!viewer && (
+            <button
+              className={`pencil-toggle ${pencilMode ? "enabled" : ""}`}
+              data-pencil-toggle
+              aria-label="Modo Pencil"
+              aria-pressed={pencilMode}
+              aria-describedby="pencil-mode-help"
+              title={
+                pencilMode
+                  ? "Toque bloqueado. Use a Pencil ou dê dois toques aqui para liberar."
+                  : "Ativar modo Pencil: bloquear o toque até desligar"
+              }
+              onClick={() => engineRef.current?.setPencilMode(!pencilMode)}
+            >
+              <ShieldCheck size={17} />
+              <span>Pencil</span>
+            </button>
+          )}
+          {!viewer && (
+            <span id="pencil-mode-help" className="visually-hidden">
+              {pencilMode
+                ? "Toque bloqueado entre as letras, sem limite de tempo. Desative com a Pencil ou dê dois toques rápidos neste botão para liberar o toque."
+                : "Ative para escrever com a Pencil sem interferência da mão. O modo também é ativado ao desenhar com a Pencil."}
+            </span>
+          )}
+          {!viewer && !board.following && !pencilMode && (
             <label
               className={`finger-toggle ${settings.finger ? "enabled" : ""}`}
               title="Desative para evitar desenhar com os dedos ao usar a Apple Pencil"
@@ -1109,12 +1154,13 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
             <h3>No iPad</h3>
             <p>
               A Apple Pencil desenha com pressão quando o Safari oferece esse
-              recurso. Deixe “Desenhar com o dedo” desligado ao escrever: um
-              toque isolado não move o quadro. Toques nos controles são
-              bloqueados durante o traço e por um instante após levantar a
-              caneta. Retire a mão e use dois dedos para mover e ampliar, ou
-              selecione a ferramenta mão. Ative “Desenhar com o dedo” para usar
-              o toque como caneta.
+              recurso. O modo Pencil é ativado ao começar a escrever e mantém o
+              toque bloqueado mesmo ao levantar a ponta entre letras. Use a
+              própria Pencil nas ferramentas, no zoom e na ferramenta mão para
+              mover o quadro. Para voltar aos gestos com os dedos, desligue
+              “Modo Pencil” com a caneta ou dê dois toques rápidos nesse botão.
+              Fora desse modo, dois dedos movem e ampliam; “Desenhar com o dedo”
+              permite desenhar com o toque.
             </p>
             <h3>No computador</h3>
             <p>

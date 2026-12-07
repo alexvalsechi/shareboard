@@ -22,23 +22,25 @@ async function tap(page: Page, selector: string) {
   await page.touchscreen.tap(box!.x + box!.width / 2, box!.y + box!.height / 2);
 }
 
-test("Pencil guards controls and cooldown without blocking deliberate touch, mouse or keyboard", async ({
+test("Pencil mode survives lifts, long pauses and reload, with explicit touch recovery", async ({
   page,
-}) => {
+}, info) => {
   const code = await create(page);
+  await page.getByRole("button", { name: "Modo Pencil", exact: true }).click();
   await penOnControls(page, "pointerdown");
   await tap(page, '.tool-rail button[aria-label="Retângulo (R)"]');
   await tap(page, ".share-button");
-  await tap(page, ".finger-toggle");
   await expect(
     page.getByRole("button", { name: "Caneta (P)", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
     page.getByRole("checkbox", { name: "Desenhar com o dedo" }),
-  ).not.toBeChecked();
+  ).toHaveCount(0);
   await penOnControls(page, "pointerup");
-  // The hand may move during the short lifts between letters.
+  // Lifting the tip never ends the handwriting session, even after 800 ms.
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.waitForTimeout(1200);
   await tap(page, ".share-button");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const rectangle = page.getByRole("button", {
@@ -66,7 +68,44 @@ test("Pencil guards controls and cooldown without blocking deliberate touch, mou
   await expect(
     page.getByRole("button", { name: "Elipse (O)", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
-  await page.waitForTimeout(850);
+  await expect(
+    page.getByRole("button", { name: "Modo Pencil", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(page.getByText("Sincronizado", { exact: true })).toBeVisible();
+  const mode = page.getByRole("button", { name: "Modo Pencil", exact: true });
+  await expect(mode).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".workspace")).toHaveCSS("touch-action", "none");
+  await page.screenshot({
+    path: `artifacts/${info.project.name}-pencil-persistent-desktop.png`,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(mode).toBeInViewport();
+  await page.screenshot({
+    path: `artifacts/${info.project.name}-pencil-persistent-mobile.png`,
+  });
+  // A single accidental tap or a resting palm cannot unlock Pencil mode.
+  await mode.dispatchEvent("pointerdown", {
+    pointerType: "touch",
+    pointerId: 99,
+    isPrimary: true,
+    buttons: 1,
+  });
+  await page.waitForTimeout(400);
+  await mode.dispatchEvent("pointerup", {
+    pointerType: "touch",
+    pointerId: 99,
+    isPrimary: true,
+    buttons: 0,
+  });
+  await expect(mode).toHaveAttribute("aria-pressed", "true");
+  await tap(page, ".pencil-toggle");
+  await expect(mode).toHaveAttribute("aria-pressed", "true");
+  await page.waitForTimeout(500);
+  await tap(page, ".pencil-toggle");
+  await page.waitForTimeout(80);
+  await tap(page, ".pencil-toggle");
+  await expect(mode).toHaveAttribute("aria-pressed", "false");
   await tap(page, '.tool-rail button[aria-label="Retângulo (R)"]');
   await expect(rectangle).toHaveAttribute("aria-pressed", "true");
   await tap(page, '.tool-rail button[aria-label="Caneta (P)"]');
@@ -74,7 +113,7 @@ test("Pencil guards controls and cooldown without blocking deliberate touch, mou
   await expect(
     page.getByRole("checkbox", { name: "Desenhar com o dedo" }),
   ).toBeChecked();
-  await page.touchscreen.tap(500, 400);
+  await page.touchscreen.tap(200, 300);
   await expect
     .poll(
       async () =>
@@ -97,6 +136,7 @@ test("a palm placed before Pencil stays rejected until lift, including legacy cl
     pointerId: 42,
     buttons: 1,
   });
+  await page.getByRole("button", { name: "Modo Pencil", exact: true }).click();
   await penOnControls(page, "pointerdown");
   await penOnControls(page, "pointerup");
   await page.waitForTimeout(850);
@@ -122,14 +162,26 @@ test("a palm placed before Pencil stays rejected until lift, including legacy cl
       new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }),
     ),
   );
-  await rectangle.evaluate((button) => button.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, pointerType: "mouse", detail: 1 })));
+  await rectangle.evaluate((button) =>
+    button.dispatchEvent(
+      new PointerEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        pointerType: "mouse",
+        detail: 1,
+      }),
+    ),
+  );
   await expect(rectangle).toHaveAttribute("aria-pressed", "false");
   await expect(
     page.getByRole("button", { name: "Caneta (P)", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await penOnControls(page, "pointerdown");
   await penOnControls(page, "pointercancel");
-  await page.waitForTimeout(850);
+  await expect(
+    page.getByRole("button", { name: "Modo Pencil", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Modo Pencil", exact: true }).click();
   await tap(page, '.tool-rail button[aria-label="Retângulo (R)"]');
   await expect(rectangle).toHaveAttribute("aria-pressed", "true");
 });
@@ -278,4 +330,62 @@ test("mixed pen and palm input preserves handwriting, pressure and camera", asyn
     force: 0,
   });
   expect(await count()).toBe(2);
+  // Reproduce handwriting: separate letters, long lifts and fresh palm contacts.
+  for (let letter = 0; letter < 3; letter++) {
+    await page.waitForTimeout(1100);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: 600, y: 450, id: 10 },
+        { x: 650, y: 450, id: 11 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: 550, y: 500, id: 10 },
+        { x: 700, y: 500, id: 11 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    const x = 350 + letter * 80;
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y: 430,
+      button: "left",
+      buttons: 1,
+      pointerType: "pen",
+      force: 0.4,
+    });
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: x + 30,
+      y: 460,
+      button: "left",
+      buttons: 1,
+      pointerType: "pen",
+      force: 0.7,
+    });
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: x + 30,
+      y: 460,
+      button: "left",
+      buttons: 0,
+      pointerType: "pen",
+      force: 0,
+    });
+    await expect.poll(count).toBe(letter + 3);
+    const saved = await (await page.request.get(`/api/boards/${code}`)).json();
+    expect(saved.elements.at(-1).x).toBeCloseTo(x);
+    expect(saved.elements.at(-1).points[0].slice(0, 2)).toEqual([0, 0]);
+    await expect(page.locator(".zoom-value")).toHaveText("100%");
+  }
+  await expect(
+    page.getByRole("button", { name: "Modo Pencil", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
 });

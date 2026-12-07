@@ -32,4 +32,4 @@ Referências solicitadas: Sketchy Draw e Miro. Nome Shareboard inferido do diret
 
 ## Product Principles
 
-Abrir e desenhar sem cadastro. Priorizar espaço de desenho e gestos. Mostrar o estado real de conexão e salvamento. Preservar alterações ao reconectar. Manter a apresentação legível durante o compartilhamento de tela.
+Abrir e desenhar sem cadastro. Priorizar espaço de desenho e gestos. A escrita com Pencil mantém proteção contínua da palma entre letras, sem liberar o toque ao levantar a ponta: um modo explícito, salvo no navegador, bloqueia toque e pinça até ser desligado. Mostrar o estado real de conexão e salvamento. Preservar alterações ao reconectar. Manter a apresentação legível durante o compartilhamento de tela.
