@@ -1,11 +1,22 @@
 import { io } from "socket.io-client";
-import type { BoardElement, BoardSnapshot, Cursor } from "../../shared/schema";
+import {
+  peerSchema,
+  viewportMessageSchema,
+  type BoardElement,
+  type BoardSnapshot,
+  type Cursor,
+} from "../../shared/schema";
 import { serverUrl } from "./config";
 import {
   ConnectionError,
   type BoardConnection,
   type BoardEvents,
 } from "./types";
+import {
+  participantName,
+  saveParticipantName,
+  viewportPublisher,
+} from "./viewport";
 
 export function createSocketConnection(
   code: string,
@@ -18,10 +29,17 @@ export function createSocketConnection(
     reconnectionDelayMax: 4000,
   });
   let disposed = false;
+  let name = participantName(crypto.randomUUID());
+  const camera = viewportPublisher(
+    () => socket.id,
+    (message) => {
+      if (socket.connected) socket.emit("viewport", message);
+    },
+  );
   socket.on("connect", () => {
     void socket
       .timeout(10000)
-      .emitWithAck("join", { code, viewer })
+      .emitWithAck("join", { code, viewer, name })
       .then((result: { snapshot?: BoardSnapshot; error?: string }) => {
         if (disposed) return;
         if (result.error || !result.snapshot) {
@@ -30,6 +48,7 @@ export function createSocketConnection(
         }
         events.snapshot(result.snapshot);
         events.status("connected");
+        camera.reply();
       })
       .catch(() => {
         if (!disposed) {
@@ -45,7 +64,21 @@ export function createSocketConnection(
   socket.on("connect_error", () => events.status("offline"));
   socket.on("operation", events.operation);
   socket.on("title", events.title);
-  socket.on("presence", events.presence);
+  socket.on("presence", (values: unknown[]) => {
+    events.presence(
+      values.flatMap((value) => {
+        const parsed = peerSchema.safeParse(value);
+        return parsed.success
+          ? [{ ...parsed.data, self: parsed.data.id === socket.id }]
+          : [];
+      }),
+    );
+  });
+  socket.on("viewport", (value: unknown) => {
+    const parsed = viewportMessageSchema.safeParse(value);
+    if (parsed.success) events.viewport(parsed.data);
+  });
+  socket.on("viewport:request", camera.reply);
   socket.on(
     "preview",
     ({ peer, element }: { peer: string; element: BoardElement }) =>
@@ -72,10 +105,12 @@ export function createSocketConnection(
       if (!disposed) socket.connect();
     },
     disconnect: () => {
+      camera.cancel();
       socket.disconnect();
     },
     destroy: () => {
       disposed = true;
+      camera.cancel();
       socket.disconnect();
     },
     apply: (op) =>
@@ -94,6 +129,16 @@ export function createSocketConnection(
     },
     cursor: (x, y) => {
       if (!viewer && socket.connected) socket.volatile.emit("cursor", { x, y });
+    },
+    viewport: camera.update,
+    requestViewport: (peer) => {
+      if (socket.connected) socket.emit("viewport:request", peer);
+    },
+    identify: (value) => {
+      const saved = saveParticipantName(value);
+      if (!saved) return;
+      name = saved;
+      if (socket.connected) socket.emit("identify", name);
     },
   };
 }

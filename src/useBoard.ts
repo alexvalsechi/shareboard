@@ -6,6 +6,8 @@ import {
   type BoardSnapshot,
   type Operation,
   type Peer,
+  type Viewport,
+  type ViewportMessage,
 } from "../shared/schema";
 import { rememberBoard, storage, uid } from "./storage";
 import { createConnection } from "./backend";
@@ -27,6 +29,17 @@ export function useBoard(
   const [saveError, setSaveError] = useState("");
   const [pendingCount, setPendingCount] = useState(0);
   const [peers, setPeers] = useState<Peer[]>([]);
+  const [following, setFollowing] = useState<Peer | null>(null);
+  const [followNotice, setFollowNotice] = useState("");
+  const followingRef = useRef<Peer | null>(null);
+  const selfId = useRef<string | undefined>(undefined);
+  const peerIds = useRef(new Set<string>());
+  const followTrail = useRef<string[]>([]);
+  const viewports = useRef(new Map<string, ViewportMessage>());
+  const ownViewport = useRef<Viewport | null>(null);
+  const followTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const authoritative = useRef(new Map<string, BoardElement>());
   const visible = useRef(new Map<string, BoardElement>());
   const pending = useRef<Operation[]>([]);
@@ -42,6 +55,56 @@ export function useBoard(
   const previewSeen = useRef(new Map<string, number>());
   const cacheKey = `${storagePrefix}:cache:${code}`;
   const queueKey = `${storagePrefix}:pending:${code}`;
+  const stopFollowing = useCallback(
+    (notice = "") => {
+      clearTimeout(followTimeout.current);
+      followingRef.current = null;
+      followTrail.current = [];
+      setFollowing(null);
+      setFollowNotice(notice);
+      engine.current?.followViewport(null);
+      if (engine.current) connection.current?.viewport(engine.current.viewport);
+    },
+    [engine],
+  );
+  const receiveViewport = useCallback(
+    (message: ViewportMessage) => {
+      if (!peerIds.current.has(message.peer)) return;
+      viewports.current.set(message.peer, message);
+      if (followingRef.current?.id !== message.peer) return;
+      if (
+        (selfId.current && message.trail.includes(selfId.current)) ||
+        message.trail.length >= 16
+      ) {
+        stopFollowing(
+          "Acompanhamento encerrado para evitar um ciclo entre participantes.",
+        );
+        return;
+      }
+      clearTimeout(followTimeout.current);
+      followTrail.current = message.trail;
+      engine.current?.followViewport(message.viewport);
+    },
+    [engine, stopFollowing],
+  );
+  const followPeer = (peer: Peer) => {
+    if (peer.self) return;
+    clearTimeout(followTimeout.current);
+    setFollowNotice("");
+    followingRef.current = peer;
+    setFollowing(peer);
+    followTrail.current = [peer.id];
+    if (engine.current) engine.current.followViewport(engine.current.viewport);
+    const cached = viewports.current.get(peer.id);
+    if (cached) receiveViewport(cached);
+    if (!followingRef.current) return;
+    followTimeout.current = setTimeout(() => {
+      stopFollowing(
+        "Não foi possível acompanhar essa pessoa. Tente novamente.",
+      );
+    }, 8000);
+    connection.current?.requestViewport(peer.id);
+  };
   const publish = useCallback(() => {
     // Keep server state separate from queued edits so a delayed acknowledgement
     // cannot hide a newer concurrent edit after the local queue drains.
@@ -146,6 +209,10 @@ export function useBoard(
           void flush();
         } else {
           setPeers([]);
+          peerIds.current.clear();
+          viewports.current.clear();
+          if (followingRef.current)
+            stopFollowing("Acompanhamento encerrado: conexão interrompida.");
           engine.current?.previews.clear();
           engine.current?.cursors.clear();
           engine.current?.invalidate();
@@ -172,7 +239,27 @@ export function useBoard(
         }
       },
       presence(value) {
-        if (!disposed) setPeers(value);
+        if (disposed) return;
+        selfId.current = value.find((peer) => peer.self)?.id;
+        peerIds.current = new Set(value.map((peer) => peer.id));
+        setPeers(value);
+        for (const id of viewports.current.keys())
+          if (!value.some((peer) => peer.id === id))
+            viewports.current.delete(id);
+        if (followingRef.current) {
+          const target = value.find(
+            (peer) => peer.id === followingRef.current?.id,
+          );
+          if (!target)
+            stopFollowing("A pessoa que você acompanhava saiu do quadro.");
+          else {
+            followingRef.current = target;
+            setFollowing(target);
+          }
+        }
+      },
+      viewport(message) {
+        if (!disposed) receiveViewport(message);
       },
       preview(peer, element) {
         if (disposed) return;
@@ -193,6 +280,9 @@ export function useBoard(
       },
       leave(peer) {
         if (!disposed) {
+          viewports.current.delete(peer);
+          if (followingRef.current?.id === peer)
+            stopFollowing("A pessoa que você acompanhava saiu do quadro.");
           engine.current?.previews.delete(peer);
           engine.current?.cursors.delete(peer);
           previewSeen.current.delete(peer);
@@ -207,6 +297,7 @@ export function useBoard(
         }
         transport = value;
         connection.current = value;
+        if (ownViewport.current) value.viewport(ownViewport.current);
         value.connect();
       })
       .catch(() => {
@@ -239,15 +330,27 @@ export function useBoard(
       ready.current = false;
       connection.current = null;
       transport?.destroy();
+      clearTimeout(followTimeout.current);
       clearInterval(retry);
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
     };
-  }, [code, viewer, cacheKey, queueKey, engine, flush, persistQueue, publish]);
+  }, [
+    code,
+    viewer,
+    cacheKey,
+    queueKey,
+    engine,
+    flush,
+    persistQueue,
+    publish,
+    receiveViewport,
+    stopFollowing,
+  ]);
 
   const enqueue = useCallback(
     (element: BoardElement | null, id: string) => {
-      if (viewer) return;
+      if (viewer || followingRef.current) return;
       pending.current.push({ id: uid(), elementId: id, element });
       persistQueue();
       publish();
@@ -262,7 +365,7 @@ export function useBoard(
     });
   const commit = useCallback(
     (element: BoardElement | null, id: string) => {
-      if (viewer) return;
+      if (viewer || followingRef.current) return;
       history.current.push({
         before: visible.current.get(id) || null,
         after: element ? structuredClone(element) : null,
@@ -276,6 +379,7 @@ export function useBoard(
     [viewer, enqueue],
   );
   const undo = () => {
+    if (followingRef.current) return;
     const op = history.current.pop();
     if (op) {
       redoHistory.current.push(op);
@@ -284,6 +388,7 @@ export function useBoard(
     }
   };
   const redo = () => {
+    if (followingRef.current) return;
     const op = redoHistory.current.pop();
     if (op) {
       history.current.push(op);
@@ -297,6 +402,11 @@ export function useBoard(
   const cursor = useCallback((x: number, y: number) => {
     if (ready.current) connection.current?.cursor(x, y);
   }, []);
+  const viewport = useCallback((value: Viewport) => {
+    ownViewport.current = value;
+    connection.current?.viewport(value, followTrail.current);
+  }, []);
+  const identify = (name: string) => connection.current?.identify(name);
   const rename = async (value: string) => {
     if (!ready.current || !connection.current)
       throw new Error("Reconecte para alterar o nome do quadro.");
@@ -310,6 +420,12 @@ export function useBoard(
     saveError,
     pendingCount,
     peers,
+    following,
+    followNotice,
+    followPeer,
+    stopFollowing,
+    identify,
+    viewport,
     commit,
     preview,
     cursor,

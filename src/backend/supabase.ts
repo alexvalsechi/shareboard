@@ -5,6 +5,8 @@ import {
   operationSchema,
   pointSchema,
   roomCodeSchema,
+  peerSchema,
+  viewportMessageSchema,
   type BoardElement,
   type Operation,
   type Peer,
@@ -16,6 +18,11 @@ import {
   type BoardConnection,
   type BoardEvents,
 } from "./types";
+import {
+  participantName,
+  saveParticipantName,
+  viewportPublisher,
+} from "./viewport";
 
 export const supabase = createClient(supabaseUrl, supabaseKey, {
   auth: {
@@ -53,6 +60,12 @@ const transientSchema = z.discriminatedUnion("kind", [
     y: z.number().finite(),
     color: z.string().regex(/^#[0-9a-f]{6}$/i),
   }),
+  viewportMessageSchema.extend({ kind: z.literal("viewport") }),
+  z.object({
+    kind: z.literal("viewport-request"),
+    peer: z.string().uuid(),
+    target: z.string().uuid(),
+  }),
 ]);
 function rpcError(error: {
   code?: string;
@@ -82,6 +95,7 @@ export function createSupabaseConnection(
   const palette = ["#3457de", "#b24c89", "#218163", "#c27922"];
   const color =
     palette[crypto.getRandomValues(new Uint8Array(1))[0] % palette.length];
+  let name = participantName(peer);
   let channel: RealtimeChannel | null = null;
   let disposed = false;
   let active = false;
@@ -96,6 +110,10 @@ export function createSupabaseConnection(
   let timer: ReturnType<typeof setInterval> | undefined;
   let lastPreview = 0;
   let lastCursor = 0;
+  const camera = viewportPublisher(
+    () => peer,
+    (message) => send({ kind: "viewport", ...message }),
+  );
   const pendingReads = new Set<AbortController>();
   async function refresh() {
     if (disposed || !active) return;
@@ -192,14 +210,9 @@ export function createSupabaseConnection(
     const peers: Peer[] = [];
     for (const values of Object.values(channel.presenceState()))
       for (const value of values) {
-        const p = value as unknown as Record<string, unknown>;
-        if (
-          typeof p.id === "string" &&
-          typeof p.color === "string" &&
-          /^#[0-9a-f]{6}$/i.test(p.color) &&
-          typeof p.viewer === "boolean"
-        )
-          peers.push({ id: p.id, color: p.color, viewer: p.viewer });
+        const parsed = peerSchema.safeParse(value);
+        if (parsed.success)
+          peers.push({ ...parsed.data, self: parsed.data.id === peer });
       }
     events.presence(peers);
   }
@@ -225,7 +238,11 @@ export function createSupabaseConnection(
       if (!result.success || result.data.peer === peer) return;
       const value = result.data;
       if (value.kind === "preview") events.preview(value.peer, value.element);
-      else
+      else if (value.kind === "viewport") {
+        if (value.trail.at(-1) === value.peer) events.viewport(value);
+      } else if (value.kind === "viewport-request") {
+        if (value.target === peer) camera.reply();
+      } else
         events.cursor({
           id: value.peer,
           x: value.x,
@@ -243,9 +260,10 @@ export function createSupabaseConnection(
       if (disposed || !active) return;
       subscribed = status === "SUBSCRIBED";
       if (subscribed) {
-        void channel?.track({ id: peer, color, viewer });
+        void channel?.track({ id: peer, name, color, viewer });
+        camera.reply();
         refreshQuietly();
-      }
+      } else events.presence([]);
       // HTTP polling remains available when a corporate proxy blocks WebSockets.
     });
   }
@@ -254,6 +272,7 @@ export function createSupabaseConnection(
     clearTimeout(refreshTimer);
     refreshTimer = undefined;
     refreshRequested = false;
+    camera.cancel();
     if (channel) {
       void supabase.removeChannel(channel);
       channel = null;
@@ -262,7 +281,7 @@ export function createSupabaseConnection(
     pendingReads.clear();
   }
   function send(payload: z.infer<typeof transientSchema>) {
-    if (!viewer && active && subscribed && channel)
+    if (active && subscribed && channel)
       void channel
         .send({ type: "broadcast", event: "live", payload })
         .catch(() => {});
@@ -314,6 +333,7 @@ export function createSupabaseConnection(
       await refresh();
     },
     preview(element: BoardElement | null) {
+      if (viewer) return;
       if (element && Date.now() - lastPreview < 125) return;
       lastPreview = Date.now();
       // Previews stay small; all original pressure samples are persisted on completion.
@@ -330,9 +350,20 @@ export function createSupabaseConnection(
       send({ kind: "preview", peer, element: preview });
     },
     cursor(x, y) {
+      if (viewer) return;
       if (Date.now() - lastCursor < 250) return;
       lastCursor = Date.now();
       send({ kind: "cursor", peer, x, y, color });
+    },
+    viewport: camera.update,
+    requestViewport(target) {
+      send({ kind: "viewport-request", peer, target });
+    },
+    identify(value) {
+      const saved = saveParticipantName(value);
+      if (!saved) return;
+      name = saved;
+      if (subscribed) void channel?.track({ id: peer, name, color, viewer });
     },
   };
 }

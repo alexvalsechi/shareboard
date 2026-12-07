@@ -8,6 +8,8 @@ import {
   elementSchema,
   operationSchema,
   roomCodeSchema,
+  participantNameSchema,
+  viewportMessageSchema,
   type Peer,
 } from "../shared/schema.js";
 import { createStore } from "./store.js";
@@ -53,11 +55,9 @@ export function createApp(options: {
     }
     const board = store.get(req.params.code);
     if (!board) {
-      res
-        .status(404)
-        .json({
-          error: "Quadro não encontrado. Confira as cinco letras do código.",
-        });
+      res.status(404).json({
+        error: "Quadro não encontrado. Confira as cinco letras do código.",
+      });
       return;
     }
     res.json(board);
@@ -75,7 +75,16 @@ export function createApp(options: {
       ...(io.sockets.adapter.rooms.get(code) ?? []),
     ].flatMap((id) => {
       const s = io.sockets.sockets.get(id);
-      return s ? [{ id, color: s.data.color, viewer: s.data.viewer }] : [];
+      return s
+        ? [
+            {
+              id,
+              name: s.data.name,
+              color: s.data.color,
+              viewer: s.data.viewer,
+            },
+          ]
+        : [];
     });
     io.to(code).emit("presence", peers);
   };
@@ -90,7 +99,11 @@ export function createApp(options: {
     socket.on("join", (payload, ack) => {
       if (typeof ack !== "function" || socket.data.code) return;
       const parsed = z
-        .object({ code: roomCodeSchema, viewer: z.boolean() })
+        .object({
+          code: roomCodeSchema,
+          viewer: z.boolean(),
+          name: participantNameSchema.optional(),
+        })
         .safeParse(payload);
       if (!parsed.success) {
         ack({ error: "Código inválido." });
@@ -104,6 +117,7 @@ export function createApp(options: {
       socket.data.code = parsed.data.code;
       socket.data.viewer = parsed.data.viewer;
       socket.data.color = palette[randomIntIndex(palette.length)];
+      socket.data.name = parsed.data.name || `Pessoa ${socket.id.slice(0, 4)}`;
       void socket.join(parsed.data.code);
       ack({ snapshot });
       presence(parsed.data.code);
@@ -131,6 +145,29 @@ export function createApp(options: {
               : "Erro ao salvar. Tente novamente.",
         });
       }
+    });
+    socket.on("identify", (value) => {
+      const name = participantNameSchema.safeParse(value);
+      if (!socket.data.code || !name.success) return;
+      socket.data.name = name.data;
+      presence(socket.data.code);
+    });
+    socket.on("viewport", (value) => {
+      const parsed = viewportMessageSchema.safeParse(value);
+      if (
+        !socket.data.code ||
+        !parsed.success ||
+        parsed.data.peer !== socket.id ||
+        parsed.data.trail.at(-1) !== socket.id
+      )
+        return;
+      socket.to(socket.data.code).emit("viewport", parsed.data);
+    });
+    socket.on("viewport:request", (target) => {
+      if (typeof target !== "string" || !socket.data.code) return;
+      const peer = io.sockets.sockets.get(target);
+      if (peer && peer.data.code === socket.data.code)
+        peer.emit("viewport:request");
     });
     socket.on("preview", (payload) => {
       if (!socket.data.code || socket.data.viewer) return;
@@ -161,13 +198,11 @@ export function createApp(options: {
         .object({ x: z.number().finite(), y: z.number().finite() })
         .safeParse(payload);
       if (parsed.success)
-        socket
-          .to(socket.data.code)
-          .volatile.emit("cursor", {
-            ...parsed.data,
-            id: socket.id,
-            color: socket.data.color,
-          });
+        socket.to(socket.data.code).volatile.emit("cursor", {
+          ...parsed.data,
+          id: socket.id,
+          color: socket.data.color,
+        });
     });
     socket.on("disconnect", () => {
       clearInterval(timer);

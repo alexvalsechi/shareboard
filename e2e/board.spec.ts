@@ -1,4 +1,18 @@
 import { test, expect, type Page } from "@playwright/test";
+import { exerciseFollowing, exerciseFollowCycle } from "./follow";
+
+test("locks to a named participant's rendered pan and zoom, resizes, stops and unlocks on leave", async ({
+  page,
+  browser,
+}, info) => {
+  await exerciseFollowing(page, browser, await create(page), info);
+});
+test("following cycles end safely without disconnecting the board", async ({
+  page,
+  browser,
+}) => {
+  await exerciseFollowCycle(page, browser, await create(page));
+});
 
 async function create(page: Page) {
   const r = await page.request.post("/api/boards");
@@ -213,15 +227,22 @@ test("desktop and small-screen visual checks", async ({ page }, info) => {
     page.getByRole("button", { name: "Compartilhar" }),
   ).toBeInViewport();
   await page.getByRole("button", { name: "Compartilhar" }).click();
-  await expect(page.getByRole("dialog", { name: "Uma ideia fica melhor compartilhada." })).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Uma ideia fica melhor compartilhada." }),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
-  const finger = page.getByRole("checkbox", { name: "Desenhar com o dedo", exact: true });
+  const finger = page.getByRole("checkbox", {
+    name: "Desenhar com o dedo",
+    exact: true,
+  });
   await expect(finger).toHaveCount(1);
   const fingerTarget = await finger.locator("..").boundingBox();
   expect(fingerTarget!.width).toBeGreaterThanOrEqual(44);
   expect(fingerTarget!.height).toBeGreaterThanOrEqual(44);
   await page.getByTitle("Preencher formas", { exact: true }).click();
-  await expect(page.getByRole("checkbox", { name: "Preencher formas" })).toBeChecked();
+  await expect(
+    page.getByRole("checkbox", { name: "Preencher formas" }),
+  ).toBeChecked();
   await expect(
     page.getByRole("button", { name: "Texto (T)", exact: true }),
   ).toBeInViewport();
@@ -287,7 +308,10 @@ test("Pencil pointer pressure is preserved and two-finger pinch changes zoom", a
     force: 0,
   });
   await expect.poll(() => count(page, code)).toBe(1);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
   const board = await (await page.request.get(`/api/boards/${code}`)).json();
   expect(board.elements[0].points.some((p: number[]) => p[2] > 0.7)).toBe(true);
   await cdp.send("Input.dispatchTouchEvent", {

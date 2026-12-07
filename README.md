@@ -11,9 +11,18 @@ Quadro infinito colaborativo para desenhar no Safari do iPad com Apple Pencil e 
 - Canvas infinito, pan, zoom de 10% a 800%, pinça e enquadramento de todo o desenho.
 - Seleção, movimento, redimensionamento de formas, borracha, cores, espessura, preenchimento, desfazer/refazer e exportação PNG.
 - Sincronização entre dispositivos, prévia do traço em andamento, cursores e presença.
+- Lista de pessoas online com nomes editáveis e acompanhamento individual de posição e zoom.
 - Persistência no Postgres. Alterações offline são guardadas em uma fila local e reenviadas ao reconectar; operações repetidas não são reaplicadas.
 - Apresentação com ferramentas ocultas e enquadramento automático, adequada ao compartilhamento de janela no Teams.
 - Interface responsiva em português e fontes servidas pelo próprio site.
+
+## Acompanhar uma pessoa
+
+No iPad, abra o contador de pessoas no topo e preencha **Seu nome neste quadro**. No MacBook, abra o mesmo link (ou o link de apresentação), clique no contador e escolha **Acompanhar** ao lado dessa pessoa. A tela fica travada no centro e no nível de zoom dela, incluindo os movimentos de navegação. Telas de tamanhos diferentes mantêm o mesmo centro e escala; as bordas visíveis podem variar.
+
+Use **Parar de acompanhar** (ou Escape fora da lista) para voltar à navegação livre. Se a pessoa sair ou a conexão em tempo real cair, o acompanhamento é encerrado. O modo de apresentação continua oferecendo o enquadramento automático de todo o desenho quando você não acompanha alguém.
+
+Posição, zoom e presença são temporários e usam Realtime, sem tabelas ou autenticação adicionais. Seu nome fica salvo neste navegador e é exibido às pessoas no mesmo quadro. O acompanhamento requer WebSocket disponível; quando ele é bloqueado pela rede corporativa, os desenhos continuam sincronizando por HTTP, mas a lista de pessoas e o acompanhamento ficam indisponíveis.
 
 ## Desenvolvimento com Supabase
 

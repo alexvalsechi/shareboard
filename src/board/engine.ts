@@ -1,4 +1,10 @@
-import type { BoardElement, Cursor, Point, Tool } from "../../shared/schema";
+import type {
+  BoardElement,
+  Cursor,
+  Point,
+  Tool,
+  Viewport,
+} from "../../shared/schema";
 import {
   allBounds,
   boundsOf,
@@ -21,7 +27,7 @@ interface Callbacks {
   commit: (element: BoardElement | null, id: string) => void;
   preview: (element: BoardElement | null) => void;
   cursor: (x: number, y: number) => void;
-  camera: (camera: Camera) => void;
+  camera: (camera: Camera, viewport: Viewport) => void;
   select: (id: string | null) => void;
   text: (x: number, y: number, element?: BoardElement) => void;
 }
@@ -62,6 +68,7 @@ export class BoardEngine {
   private lastPreview = 0;
   private lastCursor = 0;
   private penDown = false;
+  private followedViewport: Viewport | null = null;
   private resizeObserver: ResizeObserver;
   private abort = new AbortController();
   constructor(
@@ -89,6 +96,8 @@ export class BoardEngine {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(this.width * dpr);
       canvas.height = Math.round(this.height * dpr);
+      if (this.followedViewport) this.followViewport(this.followedViewport);
+      else this.callbacks.camera(this.camera, this.viewport);
       this.invalidate();
     });
     this.resizeObserver.observe(canvas);
@@ -120,7 +129,28 @@ export class BoardEngine {
     this.callbacks.select(id);
     this.invalidate();
   }
+  get viewport(): Viewport {
+    return {
+      x: (this.width / 2 - this.camera.x) / this.camera.zoom,
+      y: (this.height / 2 - this.camera.y) / this.camera.zoom,
+      zoom: this.camera.zoom,
+    };
+  }
+  followViewport(viewport: Viewport | null) {
+    if (viewport && !this.followedViewport) {
+      this.blur();
+      this.select(null);
+    }
+    this.followedViewport = viewport;
+    if (!viewport) return;
+    this.setCamera({
+      x: this.width / 2 - viewport.x * viewport.zoom,
+      y: this.height / 2 - viewport.y * viewport.zoom,
+      zoom: viewport.zoom,
+    });
+  }
   fit() {
+    if (this.followedViewport) return;
     const b = allBounds(this.elements);
     if (!b) {
       this.setCamera({ x: 0, y: 0, zoom: 1 });
@@ -142,11 +172,12 @@ export class BoardEngine {
     });
   }
   zoom(factor: number) {
+    if (this.followedViewport) return;
     this.zoomAt(factor, this.width / 2, this.height / 2);
   }
   private setCamera(camera: Camera) {
     this.camera = camera;
-    this.callbacks.camera(camera);
+    this.callbacks.camera(camera, this.viewport);
     this.invalidate();
   }
   private zoomAt(factor: number, x: number, y: number) {
@@ -175,6 +206,7 @@ export class BoardEngine {
     this.invalidate();
   }
   private down = (e: PointerEvent) => {
+    if (this.followedViewport) return;
     if (
       e.button !== 0 &&
       e.button !== 1 &&
@@ -283,6 +315,7 @@ export class BoardEngine {
       : null;
   }
   private move = (e: PointerEvent) => {
+    if (this.followedViewport) return;
     if (e.pointerType === "touch" && this.penDown) return;
     if (this.touches.has(e.pointerId)) {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -434,6 +467,7 @@ export class BoardEngine {
   }
   private wheel = (e: WheelEvent) => {
     e.preventDefault();
+    if (this.followedViewport) return;
     if (e.ctrlKey || e.metaKey) {
       const r = this.canvas.getBoundingClientRect();
       this.zoomAt(
@@ -470,6 +504,7 @@ export class BoardEngine {
     this.cancelDraft();
   };
   private doubleClick = (e: MouseEvent) => {
+    if (this.followedViewport) return;
     if (this.settings.viewer || this.settings.tool !== "select") return;
     const p = this.world(e.clientX, e.clientY);
     const hit = this.hit(p);

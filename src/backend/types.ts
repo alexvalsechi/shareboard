@@ -4,6 +4,8 @@ import type {
   Cursor,
   Operation,
   Peer,
+  Viewport,
+  ViewportMessage,
 } from "../../shared/schema";
 
 export interface BoardEvents {
@@ -16,6 +18,7 @@ export interface BoardEvents {
   preview: (peer: string, element: BoardElement | null) => void;
   cursor: (cursor: Cursor) => void;
   leave: (peer: string) => void;
+  viewport: (message: ViewportMessage) => void;
 }
 
 export interface BoardConnection {
@@ -26,6 +29,9 @@ export interface BoardConnection {
   rename(title: string): Promise<void>;
   preview(element: BoardElement | null): void;
   cursor(x: number, y: number): void;
+  viewport(viewport: Viewport, trail?: string[]): void;
+  requestViewport(peer: string): void;
+  identify(name: string): void;
 }
 
 export class ConnectionError extends Error {}

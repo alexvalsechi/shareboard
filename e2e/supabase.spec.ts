@@ -2,6 +2,20 @@ import { test, expect, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 import { loadEnv } from "vite";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { exerciseFollowing, exerciseFollowCycle } from "./follow";
+
+test("locks to a named participant's rendered pan and zoom, resizes, stops and unlocks on leave", async ({
+  page,
+  browser,
+}, info) => {
+  await exerciseFollowing(page, browser, await create(page), info);
+});
+test("following cycles end safely without disconnecting the board", async ({
+  page,
+  browser,
+}) => {
+  await exerciseFollowCycle(page, browser, await create(page));
+});
 
 const env = loadEnv("development", process.cwd(), "VITE_");
 const client = createClient(

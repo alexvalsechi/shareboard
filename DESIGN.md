@@ -118,6 +118,29 @@ components:
     rounded: "{rounded.dialog}"
     padding: "28px"
     width: "calc(100vw - 32px)"
+  people-trigger:
+    textColor: "{colors.muted}"
+    rounded: "{rounded.icon}"
+    padding: "0 9px"
+  people-trigger-active:
+    backgroundColor: "#edf1ff"
+    textColor: "{colors.accent}"
+  people-popover:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    rounded: "14px"
+    padding: "16px"
+    width: "340px"
+  person-row:
+    rounded: "{rounded.icon}"
+    padding: "8px 6px"
+  person-row-selected:
+    backgroundColor: "#edf1ff"
+  follow-person-banner:
+    backgroundColor: "#edf1ff"
+    textColor: "{colors.active-ink}"
+    rounded: "{rounded.field}"
+    padding: "6px 7px 6px 14px"
 ---
 
 # Design System: Shareboard
@@ -241,6 +264,18 @@ The rail presents selection, hand, pen, eraser, rectangle, ellipse, diamond, arr
 The companion properties group contains six circular pigment choices, three line widths, and a fill toggle. A selected swatch has an outline in its own pigment and a check mark. Zoom controls use a percentage readout and fit action. Presentation mode removes editing tools and offers an explicit follow action. Connection banners, save errors, and toasts report actual state without obscuring the primary drawing area unnecessarily.
 
 **The One Icon Voice Rule.** Use Lucide line icons consistently for application controls, with accessible text names even when a responsive layout hides the visible label.
+
+### People Popover
+
+The online count is a button with a Users icon and an expanded state. Its hover, open, and active-follow states use pale cobalt and cobalt ink. It opens a white participant panel with the scoped `people-popover` token, a soft shadow, and a maximum width of `calc(100vw - 24px)`. The panel scrolls within `calc(100dvh - 100px)`; at (550px) and below it is fixed below the header, (70px) from the top and (12px) from the right. The count remains available on narrow screens.
+
+The optional own-name field is a browser-saved anonymous label, not an account identity. It uses a minimum height of (40px), padding (9px 11px), a cool line border, and gently rounded corners (7px). Saving occurs on blur or Enter. The current person appears first with “(você)” and an Edição or Apresentação role. Other rows expose “Acompanhar”; the followed row uses the pale cobalt selected state, a check, and “Seguindo”. Rows have a minimum height of (58px), circular initials (30px), and names that truncate before the action. Names use (0.8125rem), while roles and action metadata use (0.6875rem) in this compact component. Outside click and Escape dismiss the panel; Escape and its close action restore focus to the count button.
+
+### Named Follow Lock
+
+Following another person displays a pale cobalt lock banner at the top center of the canvas. It names the followed person, announces status, and keeps an explicit white “Parar de acompanhar” button. The name truncates before this action. At (550px) and below, the stop label collapses to its X icon while retaining the accessible name; the banner moves to a (12px) top inset.
+
+This is a visible interaction lock: drawing tools, properties, history, and the finger toggle are hidden; canvas drawing and navigation are locked; zoom, reset, and fit controls remain visible but disabled. The canvas accessible description names the followed person and explains how to resume interaction. The generic presentation auto-fit follow action is omitted while following a person. Stop or Escape releases the lock, and the lock ends when that participant leaves. Position and zoom preserve the same world center and scale across different window sizes. This scoped state keeps the established Manrope, Lucide, white, cool gray, and cobalt language.
 
 ## Do's and Don'ts
 

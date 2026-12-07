@@ -475,6 +475,179 @@ a {
   gap: 6px;
   color: #626b7c;
   font-size: 0.8125rem;
+  min-height: 40px;
+  padding: 0 9px;
+  border-radius: 8px;
+}
+.presence:hover,
+.presence[aria-expanded="true"],
+.presence.active {
+  background: #edf1ff;
+  color: var(--accent);
+}
+.people-anchor {
+  position: relative;
+  flex-shrink: 0;
+}
+.people-panel {
+  position: absolute;
+  top: calc(100% + 14px);
+  right: 0;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
+  background: #fff;
+  box-shadow: 0 12px 40px #18284924;
+  border-radius: 14px;
+  padding: 16px;
+  z-index: 20;
+  text-align: left;
+}
+.people-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.people-heading h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+.people-heading .icon-button {
+  width: 32px;
+  height: 32px;
+}
+.participant-name {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.participant-name input {
+  width: 100%;
+  min-height: 40px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink);
+  background: #fff;
+}
+.people-description,
+.people-empty {
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: var(--muted);
+  margin: 16px 0 10px;
+}
+.people-empty {
+  margin-bottom: 0;
+}
+.people-list {
+  padding: 0;
+  margin: 0 -6px;
+  list-style: none;
+}
+.person-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 58px;
+  padding: 8px 6px;
+  border-radius: 8px;
+  text-align: left;
+}
+button.person-row:hover {
+  background: #f3f5fa;
+}
+.person-row.selected {
+  background: #edf1ff;
+}
+.person-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.person-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.person-info strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.person-info small,
+.person-info > span {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 400;
+}
+.person-action {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-size: 0.6875rem;
+  flex-shrink: 0;
+}
+.follow-person {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px);
+  width: max-content;
+  padding: 6px 7px 6px 14px;
+  background: #edf1ff;
+  color: #294cce;
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  font-size: 0.8125rem;
+  z-index: 5;
+}
+.follow-person > svg {
+  flex-shrink: 0;
+}
+.follow-person > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.follow-person button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: #294cce;
+  background: #fff;
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+.follow-person button:hover {
+  background: #dce4ff;
+}
+.drawing-canvas.tool-locked {
+  cursor: default;
 }
 .room-chip {
   letter-spacing: 0.11em;
@@ -1181,9 +1354,6 @@ kbd {
   .board-actions {
     gap: 6px;
   }
-  .board-actions > .presence {
-    display: none;
-  }
   .share-button {
     padding: 10px 13px;
   }
@@ -1276,6 +1446,27 @@ kbd {
   }
 }
 @media (max-width: 550px) {
+  .people-panel {
+    position: fixed;
+    top: 70px;
+    right: 12px;
+  }
+  .presence {
+    padding: 0 7px;
+    gap: 4px;
+  }
+  .follow-person {
+    top: 12px;
+    font-size: 0.75rem;
+    gap: 7px;
+  }
+  .follow-person button {
+    min-width: 36px;
+    padding: 8px;
+  }
+  .follow-person button span {
+    display: none;
+  }
   .home-intro h1 {
     font-size: 2.8rem;
   }

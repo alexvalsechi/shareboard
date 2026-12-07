@@ -22,6 +22,7 @@ import {
   Hand,
   HelpCircle,
   Link,
+  LockKeyhole,
   LoaderCircle,
   Maximize,
   Minus,
@@ -35,7 +36,6 @@ import {
   Trash2,
   Type,
   Undo2,
-  Users,
   WifiOff,
   X,
 } from "lucide-react";
@@ -51,6 +51,7 @@ import {
 } from "./storage";
 import { useBoard } from "./useBoard";
 import { createBoard } from "./backend";
+import { People } from "./People";
 
 const colors = [
   { value: "#202633", label: "Grafite" },
@@ -490,11 +491,13 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
     commit: board.commit,
     preview: board.preview,
     cursor: board.cursor,
+    viewport: board.viewport,
   });
   actions.current = {
     commit: board.commit,
     preview: board.preview,
     cursor: board.cursor,
+    viewport: board.viewport,
   };
   const changeSetting = <K extends keyof Settings>(
     key: K,
@@ -506,7 +509,10 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
       commit: (el, id) => actions.current.commit(el, id),
       preview: (el) => actions.current.preview(el),
       cursor: (x, y) => actions.current.cursor(x, y),
-      camera: setCamera,
+      camera: (value, viewport) => {
+        setCamera(value);
+        actions.current.viewport(viewport);
+      },
       select: setSelected,
       text: (x, y, element) => {
         textActive.current = true;
@@ -530,11 +536,18 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
     if (!engine) return;
     engine.elements = board.elements;
     engine.invalidate();
-    if (board.status === "connected" && (!firstLoad.current || follow)) {
+    if (
+      !board.following &&
+      board.status === "connected" &&
+      (!firstLoad.current || follow)
+    ) {
       requestAnimationFrame(() => engine.fit());
       firstLoad.current = true;
     }
-  }, [board.elements, board.status, follow]);
+  }, [board.elements, board.status, follow, board.following]);
+  useEffect(() => {
+    if (board.followNotice) setToast(board.followNotice);
+  }, [board.followNotice]);
   useEffect(() => {
     setName(board.title);
     document.title = `${board.title} · Shareboard`;
@@ -547,6 +560,10 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (isEditing(e.target) || share || help) return;
+      if (board.following) {
+        if (e.key === "Escape") board.stopFollowing();
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !viewer) {
         e.preventDefault();
         if (e.shiftKey) board.redo();
@@ -696,13 +713,18 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
           </span>
         </div>
         <div className="board-actions">
-          <span
-            className="presence"
-            title={`${board.peers.length} pessoa(s) neste quadro`}
-          >
-            <Users size={16} />
-            <span>{board.peers.length}</span>
-          </span>
+          <People
+            peers={board.peers}
+            following={board.following}
+            onFollow={(peer) => {
+              setFollow(false);
+              setText(null);
+              textActive.current = false;
+              board.followPeer(peer);
+            }}
+            onStop={() => board.stopFollowing()}
+            onName={board.identify}
+          />
           <span className="room-chip" title="Código do quadro">
             {code}
           </span>
@@ -736,14 +758,16 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
         <canvas
           ref={canvasRef}
           tabIndex={0}
-          className={`drawing-canvas tool-${viewer ? "hand" : settings.tool}`}
+          className={`drawing-canvas tool-${board.following ? "locked" : viewer ? "hand" : settings.tool}`}
           aria-label={
-            viewer
-              ? "Quadro em apresentação. Arraste para mover e use os controles para ampliar."
-              : "Quadro de desenho. Use a caneta, as formas e os controles de zoom."
+            board.following
+              ? `Quadro acompanhando ${board.following.name}. Posição e zoom travados. Use Parar de acompanhar para voltar a interagir com o quadro.`
+              : viewer
+                ? "Quadro em apresentação. Arraste para mover e use os controles para ampliar."
+                : "Quadro de desenho. Use a caneta, as formas e os controles de zoom."
           }
         />
-        {!viewer && (
+        {!viewer && !board.following && (
           <>
             <div
               className="tool-rail"
@@ -895,7 +919,7 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
         <div className="zoom-panel">
           <IconButton
             label="Diminuir zoom"
-            disabled={camera.zoom <= 0.1}
+            disabled={Boolean(board.following) || camera.zoom <= 0.1}
             onClick={() => {
               setFollow(false);
               engineRef.current?.zoom(1 / 1.2);
@@ -905,6 +929,7 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
           </IconButton>
           <button
             className="zoom-value"
+            disabled={Boolean(board.following)}
             title="Restaurar zoom a 100%"
             onClick={() => {
               setFollow(false);
@@ -915,7 +940,7 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
           </button>
           <IconButton
             label="Aumentar zoom"
-            disabled={camera.zoom >= 8}
+            disabled={Boolean(board.following) || camera.zoom >= 8}
             onClick={() => {
               setFollow(false);
               engineRef.current?.zoom(1.2);
@@ -926,29 +951,49 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
           <span className="property-divider" />
           <IconButton
             label="Enquadrar todo o desenho (0)"
+            disabled={Boolean(board.following)}
             onClick={() => engineRef.current?.fit()}
           >
             <Expand size={18} />
           </IconButton>
         </div>
-        <div className="canvas-hint">
-          {viewer ? (
+        {board.following && (
+          <div className="follow-person">
+            <LockKeyhole size={17} />
+            <span role="status">
+              Acompanhando <strong>{board.following.name}</strong>
+            </span>
             <button
-              className={`follow-button ${follow ? "following" : ""}`}
-              onClick={() => setFollow((v) => !v)}
+              onClick={() => board.stopFollowing()}
+              aria-label="Parar de acompanhar"
             >
-              <Eye size={16} />
-              {follow ? "Acompanhando o quadro" : "Acompanhar quadro"}
+              <X size={16} />
+              <span>Parar de acompanhar</span>
             </button>
-          ) : (
-            <>
-              <span className="current-tool">{activeTool.label}</span>
-              <span>Segure espaço para mover · ⌘/Ctrl + rolagem para zoom</span>
-            </>
-          )}
-        </div>
+          </div>
+        )}
+        {!board.following && (
+          <div className="canvas-hint">
+            {viewer ? (
+              <button
+                className={`follow-button ${follow ? "following" : ""}`}
+                onClick={() => setFollow((v) => !v)}
+              >
+                <Eye size={16} />
+                {follow ? "Acompanhando o quadro" : "Acompanhar quadro"}
+              </button>
+            ) : (
+              <>
+                <span className="current-tool">{activeTool.label}</span>
+                <span>
+                  Segure espaço para mover · ⌘/Ctrl + rolagem para zoom
+                </span>
+              </>
+            )}
+          </div>
+        )}
         <div className="canvas-options">
-          {!viewer && (
+          {!viewer && !board.following && (
             <label
               className={`finger-toggle ${settings.finger ? "enabled" : ""}`}
               title="Desative para evitar desenhar com os dedos ao usar a Apple Pencil"

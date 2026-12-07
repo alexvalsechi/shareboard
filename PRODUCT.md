@@ -24,7 +24,7 @@ O iPad serve como superfície de desenho. O MacBook abre o link e pode compartil
 
 ## Capabilities and Constraints
 
-Desenho livre, formas geométricas, zoom, navegação, link compartilhável curto e sincronização entre dispositivos. Acesso sem contas. Apple Pencil por Pointer Events e pressão quando exposta pelo Safari. A compatibilidade com um iPad físico ainda deve ser validada. A ausência de autenticação significa que os quadros são públicos para quem descobrir o código.
+Desenho livre, formas geométricas, zoom, navegação, link compartilhável curto e sincronização entre dispositivos. Contador de pessoas online clicável, nomes editáveis e acompanhamento individual com posição e zoom travados até a pessoa soltar o acompanhamento ou o participante sair. Telas diferentes preservam o centro do quadro e a escala. Presença e acompanhamento requerem Realtime; desenhos continuam sincronizando por HTTP quando WebSocket é bloqueado. Acesso sem contas. Apple Pencil por Pointer Events e pressão quando exposta pelo Safari. A compatibilidade com um iPad físico ainda deve ser validada. A ausência de autenticação significa que os quadros são públicos para quem descobrir o código.
 
 ## Brand Commitments
 
