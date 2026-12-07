@@ -4,19 +4,19 @@ Data: 6 de dezembro de 2026.
 
 ## Verificações executadas
 
-| Verificação                                       | Resultado                                                                       |
-| ------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Tipos do frontend e backend                       | Aprovado                                                                        |
-| Build de produção do frontend e backend           | Aprovado                                                                        |
-| Integração do servidor / SQLite                   | 7 testes aprovados                                                              |
-| Migrações Postgres sob o papel `anon`, via PGlite | 7 testes aprovados                                                              |
-| Navegador Chromium                                | 9 testes aprovados                                                              |
-| Navegador WebKit                                  | 8 testes aprovados; 1 teste de CDP ignorado por ser específico do Chromium      |
-| Supabase real / Chromium                          | 8 testes aprovados                                                              |
-| Supabase real / WebKit                            | 8 testes aprovados                                                              |
-| Dependências de produção                          | `npm audit --omit=dev`: nenhuma vulnerabilidade reportada                       |
-| Detector mecânico de interface                    | Executado; avisos de drift de tokens do código existente encaminhados à revisão |
-| Screenshots                                       | Desktop e mobile em Chromium e WebKit, em `artifacts/`                          |
+| Verificação                                       | Resultado                                                                        |
+| ------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Tipos do frontend e backend                       | Aprovado                                                                         |
+| Build de produção do frontend e backend           | Aprovado                                                                         |
+| Integração do servidor / SQLite                   | 7 testes aprovados                                                               |
+| Migrações Postgres sob o papel `anon`, via PGlite | 7 testes aprovados                                                               |
+| Navegador Chromium                                | 12 testes aprovados                                                              |
+| Navegador WebKit                                  | 10 testes aprovados; 2 testes de CDP ignorados por serem específicos do Chromium |
+| Supabase real / Chromium                          | 8 testes aprovados                                                               |
+| Supabase real / WebKit                            | 8 testes aprovados                                                               |
+| Dependências de produção                          | `npm audit --omit=dev`: nenhuma vulnerabilidade reportada                        |
+| Detector mecânico de interface                    | Executado; avisos de drift de tokens do código existente encaminhados à revisão  |
+| Screenshots                                       | Desktop e mobile em Chromium e WebKit, em `artifacts/`                           |
 
 ## Revisão visual
 
@@ -45,6 +45,14 @@ A revisão desta extensão concluiu com disposição **ship**, sem achados mater
 | Descrever corretamente o canvas travado para leitores de tela                  | Resolvido      |
 
 Screenshots ficam em `artifacts/*-following.png` e `artifacts/*-people-mobile.png`.
+
+## Proteção da escrita com Pencil
+
+A proteção foi estendida do canvas para todo o quadro, incluindo botões, campos e seus cliques de compatibilidade. Contatos de toque presentes ao iniciar a Pencil são rejeitados até sua retirada. Um intervalo de 800 ms após o último contato da caneta protege os pequenos levantamentos entre letras. Com desenho por dedo desativado, um contato isolado não move o quadro; pinça, a ferramenta mão e o desenho por dedo continuam disponíveis fora do intervalo protegido. Um `pointercancel` da caneta preserva a parte recebida do traço livre.
+
+Os novos casos em `e2e/pencil.spec.ts` verificam toques reais sobre os controles com eventos de caneta simulados, recuperação após a pausa, desenho com o dedo habilitado, mouse, teclado e eventos de compatibilidade sem `pointerType`. Rodam em Chromium e WebKit. Um caso CDP adicional injeta caneta e contatos de toque simultâneos, inclusive uma mão já apoiada antes da caneta, e confere que a escrita mantém tipo, posição e pressão, que a câmera não se move e que o cancelamento preserva o traço sem duplicá-lo. A pinça existente foi conferida após o intervalo de proteção.
+
+Nesta correção foram executados build, tipos, 14 testes de integração e 22 testes de navegador; 2 casos de CDP são ignorados no WebKit. A suíte Supabase de 16 casos foi aprovada na entrega anterior e não foi repetida nesta correção de entrada, que não altera o transporte nem o banco. A aprovação automatizada não substitui a conferência com Apple Pencil física e a versão do Safari do usuário.
 
 ## Migração para Supabase
 

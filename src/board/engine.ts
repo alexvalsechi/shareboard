@@ -13,6 +13,7 @@ import {
   type Camera,
 } from "./render";
 import { uid } from "../storage";
+import { PencilGuard } from "./pencil";
 
 export interface Settings {
   tool: Tool;
@@ -71,10 +72,17 @@ export class BoardEngine {
   private followedViewport: Viewport | null = null;
   private resizeObserver: ResizeObserver;
   private abort = new AbortController();
+  private pencilGuard: PencilGuard;
   constructor(
     private canvas: HTMLCanvasElement,
     private callbacks: Callbacks,
+    inputRoot: HTMLElement = canvas,
   ) {
+    this.pencilGuard = new PencilGuard(inputRoot, () => {
+      if (this.gesture && this.touches.has(this.gesture.id)) this.cancelDraft();
+      this.touches.clear();
+      this.pinch = null;
+    });
     const signal = this.abort.signal;
     canvas.addEventListener("pointerdown", this.down, { signal });
     canvas.addEventListener("pointermove", this.move, { signal });
@@ -103,6 +111,7 @@ export class BoardEngine {
     this.resizeObserver.observe(canvas);
   }
   destroy() {
+    this.pencilGuard.destroy();
     this.abort.abort();
     this.resizeObserver.disconnect();
     cancelAnimationFrame(this.frame);
@@ -214,7 +223,6 @@ export class BoardEngine {
     )
       return;
     e.preventDefault();
-    this.canvas.focus({ preventScroll: true });
     if (e.pointerType === "touch" && this.penDown) return;
     this.canvas.setPointerCapture(e.pointerId);
     if (e.pointerType === "touch") {
@@ -235,6 +243,16 @@ export class BoardEngine {
     if (this.gesture) return;
     const p = this.at(e);
     const s = this.settings;
+    // A resting palm is often reported as an ordinary single finger. Without
+    // finger drawing, only a deliberate hand tool or two-finger gesture pans.
+    if (
+      e.pointerType === "touch" &&
+      !s.finger &&
+      !s.viewer &&
+      s.tool !== "hand"
+    )
+      return;
+    this.canvas.focus({ preventScroll: true });
     if (
       s.viewer ||
       s.tool === "hand" ||
@@ -337,6 +355,7 @@ export class BoardEngine {
         this.pinch = next;
         return;
       }
+      if (!this.gesture) return;
     }
     const p = this.at(e);
     if (Date.now() - this.lastCursor > 55) {
@@ -432,7 +451,10 @@ export class BoardEngine {
     if (this.pinch) {
       this.pinch = null;
       const [id, p] = [...this.touches.entries()][0] || [];
-      this.gesture = p ? { kind: "pan", id, x: p.x, y: p.y } : null;
+      this.gesture =
+        p && (this.settings.viewer || this.settings.tool === "hand")
+          ? { kind: "pan", id, x: p.x, y: p.y }
+          : null;
       return;
     }
     if (this.gesture?.id !== e.pointerId) return;
@@ -450,6 +472,16 @@ export class BoardEngine {
     this.invalidate();
   };
   private cancel = (e: PointerEvent) => {
+    if (
+      e.pointerType === "pen" &&
+      this.gesture?.id === e.pointerId &&
+      this.draft?.type === "pen"
+    ) {
+      // If the browser cancels Pencil input, keep the handwriting received so
+      // far rather than discarding the entire stroke.
+      this.up(e);
+      return;
+    }
     this.touches.delete(e.pointerId);
     this.pinch = null;
     if (e.pointerType === "pen") this.penDown = false;

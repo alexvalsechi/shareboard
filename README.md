@@ -104,7 +104,11 @@ Para hospedar essa alternativa, existem `Dockerfile` e `compose.yaml`. Use um vo
 
 ## Gestos e atalhos
 
-No iPad, a Apple Pencil desenha. Com **Desenhar com o dedo** desativado, o toque navega; com dois dedos, arraste e faça pinça para navegar e ampliar. A caneta tem prioridade sobre um toque já iniciado, e toques são ignorados durante seu traço. A rejeição de palma também depende do dispositivo e do Safari. Duplo toque e squeeze do hardware da Apple Pencil não são implementados.
+No iPad, a Apple Pencil desenha. Deixe **Desenhar com o dedo** desativado ao escrever: um toque isolado não desenha nem move o quadro. Para navegar, retire a mão, levante a caneta por um instante e use dois dedos para arrastar ou fazer pinça; a ferramenta mão também permite arrastar com um dedo.
+
+Durante o uso da Pencil e por 800 ms após levantá-la, os toques da mão são bloqueados no canvas e nos controles. Um contato já apoiado quando a escrita começa permanece rejeitado até sair da tela, incluindo seus cliques de compatibilidade. A própria Pencil, o mouse e o teclado continuam operando os controles. Se o navegador cancelar a entrada da caneta, a parte recebida do traço livre é preservada.
+
+Essa proteção é feita pela aplicação sobre Pointer Events; ela não configura a rejeição nativa da palma do iPad. O resultado também depende do dispositivo e do Safari, e ainda precisa ser conferido com Apple Pencil física. Duplo toque e squeeze do hardware da Apple Pencil não são implementados.
 
 | Ação                         | Atalho                                      |
 | ---------------------------- | ------------------------------------------- |

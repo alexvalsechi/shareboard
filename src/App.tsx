@@ -458,6 +458,7 @@ function Home() {
 }
 
 function Board({ code, viewer }: { code: string; viewer: boolean }) {
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<BoardEngine | null>(null);
   const board = useBoard(code, viewer, engineRef);
@@ -505,20 +506,24 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
   ) => setSettings((s) => ({ ...s, [key]: value }));
 
   useEffect(() => {
-    const engine = new BoardEngine(canvasRef.current!, {
-      commit: (el, id) => actions.current.commit(el, id),
-      preview: (el) => actions.current.preview(el),
-      cursor: (x, y) => actions.current.cursor(x, y),
-      camera: (value, viewport) => {
-        setCamera(value);
-        actions.current.viewport(viewport);
+    const engine = new BoardEngine(
+      canvasRef.current!,
+      {
+        commit: (el, id) => actions.current.commit(el, id),
+        preview: (el) => actions.current.preview(el),
+        cursor: (x, y) => actions.current.cursor(x, y),
+        camera: (value, viewport) => {
+          setCamera(value);
+          actions.current.viewport(viewport);
+        },
+        select: setSelected,
+        text: (x, y, element) => {
+          textActive.current = true;
+          setText({ x, y, element, value: element?.text || "" });
+        },
       },
-      select: setSelected,
-      text: (x, y, element) => {
-        textActive.current = true;
-        setText({ x, y, element, value: element?.text || "" });
-      },
-    });
+      workspaceRef.current!,
+    );
     engineRef.current = engine;
     return () => {
       engine.destroy();
@@ -667,7 +672,10 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
   const textPosition = text ? engineRef.current?.screen(text.x, text.y) : null;
   const activeTool = tools.find((t) => t.id === settings.tool)!;
   return (
-    <div className={`workspace ${viewer ? "is-viewer" : ""}`}>
+    <div
+      ref={workspaceRef}
+      className={`workspace ${viewer ? "is-viewer" : ""}`}
+    >
       <header className="board-header">
         <Brand compact />
         <span className="header-divider" />
@@ -1101,8 +1109,12 @@ function Board({ code, viewer }: { code: string; viewer: boolean }) {
             <h3>No iPad</h3>
             <p>
               A Apple Pencil desenha com pressão quando o Safari oferece esse
-              recurso. Um dedo move o quadro; dois dedos movem e ampliam. Ative
-              “Desenhar com o dedo” para usar o toque como caneta.
+              recurso. Deixe “Desenhar com o dedo” desligado ao escrever: um
+              toque isolado não move o quadro. Toques nos controles são
+              bloqueados durante o traço e por um instante após levantar a
+              caneta. Retire a mão e use dois dedos para mover e ampliar, ou
+              selecione a ferramenta mão. Ative “Desenhar com o dedo” para usar
+              o toque como caneta.
             </p>
             <h3>No computador</h3>
             <p>
